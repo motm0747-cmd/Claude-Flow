@@ -933,7 +933,7 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
 
 <script>
 /* ═════════ 데이터 & 저장 ═════════ */
-const APP_BUILD='20261110-review';
+const APP_BUILD='20261130-check';
 const KEY='claudeflow_v1';
 const BROKEN_KEY='claudeflow_broken';   // 읽지 못한 원본을 옮겨 두는 곳(복구용)
 const store={
@@ -995,7 +995,22 @@ function reshape(){
     if(typeof t.date!=='string')t.date='';
     if(!Number.isFinite(+t.amount))t.amount=0; else t.amount=+t.amount;
     if(typeof t.type!=='string')t.type='expense';
+    // 메모·카테고리가 숫자나 null 이면 `.trim()` 같은 문자열 처리에서 화면이 멈춘다
+    if(t.memo!=null&&typeof t.memo!=='string')t.memo=String(t.memo);
+    if(t.cat!=null&&typeof t.cat!=='string')t.cat=String(t.cat);
+    // 카테고리가 없는 수입·지출은 합계표에 'undefined' 줄을 만든다 — 기타로 모은다
+    if(!t.cat&&(t.type==='expense'||t.type==='income'))t.cat=t.type==='income'?'기타수입':'기타';
   });
+  /* 날짜로 정렬·표시하는 다른 목록도 같은 모양을 맞춘다. 날짜가 빠진 빚·위시 하나 때문에
+     자산 탭 전체가 그려지지 않았다(`d.date.slice` 에서 멈춤). */
+  ['invLogs','debts','wish'].forEach(k=>S[k].forEach(x=>{
+    if(!isObj(x))return;
+    if(typeof x.id!=='string'||!x.id)x.id='fix'+(Date.now()+(seq++));
+    if(typeof x.date!=='string')x.date='';
+  }));
+  S.debts.forEach(d=>{ if(!isObj(d))return;
+    if(!Number.isFinite(+d.amount))d.amount=0; else d.amount=+d.amount;
+    if(typeof d.person!=='string')d.person=String(d.person??d.name??''); });
   [...S.accounts,...S.cards,...S.fixed].forEach(x=>{
     if(typeof x.id!=='string'||!x.id)x.id='fix'+(Date.now()+(seq++));
     if(typeof x.name!=='string')x.name='(이름 없음)';
@@ -4921,21 +4936,39 @@ function saveCard(){
   cardDraft.tiers=parseTiers(cardDraft.tiersText);
   cardDraft.target=cardDraft.tiers[0]||0;
   const {tiersText,...data}=cardDraft;
-  if(data.id)Object.assign(cardById(data.id),data);
-  else S.cards.push({...data,id:uid()});
+  // 고치는 사이 다른 기기에서 지워졌으면 새 카드로 다시 만든다 (없는 걸 고치려다 멈추지 않게)
+  if(data.id&&cardById(data.id))Object.assign(cardById(data.id),data);
+  else S.cards.push({...data,id:data.id||uid()});
   commit('저장했어요');
 }
 function delCard(id){
-  if(S.tx.some(t=>t.payKind==='card'&&t.payId===id)&&!confirm('이 카드로 기록한 내역이 있어요. 그래도 삭제할까요? (내역은 유지됩니다)'))return;
-  S.cards=S.cards.filter(c=>c.id!==id);commit();
+  const c=cardById(id); if(!c)return;
+  /* 지우기 전에 잃는 것을 말한다.
+     · 아직 안 낸 카드값 — 카드를 지우면 갚을 돈에서 빠져 순자산이 그만큼 부풀어 보인다
+     · 이 카드로 내던 고정비 — 지운 카드를 가리킨 채 남으면, 매달 자동 기록되는 고정비가
+       어느 통장에서도 빠지지 않고 카드값에도 안 잡혀 **돈이 증발한다** */
+  const pend=c.type==='credit'?creditPendingNet(c):0;
+  const fx=S.fixed.filter(f=>f.payKind==='card'&&f.payId===id);
+  const used=S.tx.some(t=>t.payKind==='card'&&t.payId===id);
+  const acc=accById(c.accountId);
+  const lines=[`'${c.name}' 카드를 삭제할까요?`];
+  if(used)lines.push('· 이 카드로 기록한 내역은 그대로 남아요.');
+  if(pend>0)lines.push(`· 아직 결제 안 한 ${fmt(pend)}이 갚을 돈에서 빠져요 — 먼저 [결제 처리]를 하는 게 안전해요.`);
+  if(fx.length)lines.push(`· 이 카드로 내던 고정비 ${fx.length}건(${fx.map(f=>f.name).slice(0,2).join('·')})은 ${acc?`'${acc.name}' 계좌이체`:'현금'}로 바꿔둘게요.`);
+  if((used||pend>0||fx.length)&&!confirm(lines.join('\n')))return;
+  fx.forEach(f=>{ if(acc){f.payKind='account';f.payId=acc.id;} else {f.payKind='cash';f.payId='';} });
+  if(S.settings.lastPay&&S.settings.lastPay.payKind==='card'&&S.settings.lastPay.payId===id)S.settings.lastPay=null;
+  S.cards=S.cards.filter(x=>x.id!==id);commit('삭제했어요');
 }
 
 /* ═════════ 리포트 ═════════ */
 let repYM=prevYM(thisYM());
 function selectRepMonth(ym){repYM=ym;renderReport()}
 function monthsWithData(){
-  const set=new Set(S.tx.map(t=>ymOf(t.date)));
-  Object.keys(S.reports).forEach(m=>set.add(m));
+  // 날짜가 비었거나 이상한 내역이 '년 NaN월' 칸을 만들지 않게 올바른 달만 모은다
+  const okYM=m=>/^\d{4}-(0[1-9]|1[0-2])$/.test(m);
+  const set=new Set(S.tx.map(t=>ymOf(t.date)).filter(okYM));
+  Object.keys(S.reports).filter(okYM).forEach(m=>set.add(m));
   set.add(thisYM());set.add(prevYM(thisYM()));
   return[...set].sort().reverse().slice(0,18);
 }
@@ -5003,7 +5036,7 @@ function renderReport(){
         <div class="cell"><div class="k">저축률</div><div class="v num">${d.saveRate}%</div>${d.saveD===null?'<span class="tiny">—</span>':`<span class="d ${d.saveD>=0?'pos':'neg'}">${d.saveD>=0?'▲':'▼'} ${Math.abs(d.saveD).toFixed(0)}%p</span>`}</div>
       </div></div>
     <div class="card top3"><div style="font-weight:800;margin-bottom:2px">지출 TOP 3</div>
-      ${d.top3.length?d.top3.map(([c,v])=>`<div class="bar-row"><div class="bar-label"><span>${CAT_EMO[c]||''} ${c}</span><span class="num">${fmt(v)} · ${Math.round(v/d.exp*100)}%</span></div><div class="bar-track"><div class="bar-fill" style="width:${v/d.top3[0][1]*100}%"></div></div></div>`).join(''):'<div class="empty">지출 없음</div>'}
+      ${d.top3.length?d.top3.map(([c,v])=>`<div class="bar-row"><div class="bar-label"><span>${CAT_EMO[c]||''} ${esc(c)}</span><span class="num">${fmt(v)}${d.exp>0?` · ${Math.round(v/d.exp*100)}%`:''}</span></div><div class="bar-track"><div class="bar-fill" style="width:${v/d.top3[0][1]*100}%"></div></div></div>`).join(''):'<div class="empty">지출 없음</div>'}
       ${d.maxTx?`<div class="divider"></div><div class="row"><span class="muted">최대 단일 지출</span><span class="num" style="font-weight:800">${esc(d.maxTx.memo||d.maxTx.cat)} · ${fmt(d.maxTx.amount)}</span></div>`:''}
     </div>
     <div class="ai-box"><div class="ai-tag">✦ ${d.byAI?'GEMINI 해설':'AI 해설'}</div><div class="ai-text">${fmtAI(d.aiText)}</div></div>
@@ -5363,7 +5396,7 @@ function cashflowPlan(days){
   // 최근 6개월 흐름
   const trend=[];
   for(let i=5;i>=0;i--){
-    const dd=new Date(); dd.setMonth(dd.getMonth()-i);
+    const dd=new Date(); dd.setDate(1); dd.setMonth(dd.getMonth()-i);   // 31일에 2월을 건너뛰지 않게
     const m=`${dd.getFullYear()}-${pad(dd.getMonth()+1)}`;
     const t=totals(m);
     if(t.inc||t.exp)trend.push({ym:m,inc:t.inc,exp:t.exp,bal:t.bal});
@@ -5877,7 +5910,7 @@ function goalPlanLine(g){
   </div>`;
 }
 function monthsLater(n){
-  const d=new Date(); d.setMonth(d.getMonth()+n);
+  const d=new Date(); d.setDate(1); d.setMonth(d.getMonth()+n);
   return `${d.getFullYear()}년 ${d.getMonth()+1}월`;
 }
 function renderGoals(){
@@ -5889,7 +5922,7 @@ function renderGoals(){
     if(g.due){const dd=Math.ceil((new Date(g.due)-new Date(todayStr()))/86400000);dday=dd>=0?` · D-${dd}`:' · 기한 지남'}
     return`<div style="padding:12px 2px;${idx<S.goals.length-1?'border-bottom:1px solid var(--line)':''}">
       <div class="row"><div><b style="font-size:.93rem">${done?'🏆':'🎯'} ${esc(g.name)}</b>
-        <div class="tiny">${g.accountId?('🔗 '+(accById(g.accountId)?.name||'삭제된 계좌')+' 잔액 연동'):'직접 기록'}${dday}</div></div>
+        <div class="tiny">${g.accountId?('🔗 '+esc(accById(g.accountId)?.name||'삭제된 계좌')+' 잔액 연동'):'직접 기록'}${dday}</div></div>
       <div style="text-align:right"><b class="num" style="font-size:.88rem">${fmtK(cur)} / ${fmtK(g.target)}원</b><div class="tiny num">${pct.toFixed(0)}%</div></div></div>
       <div class="gauge-track" style="margin-top:8px"><div class="gauge-fill" style="width:${pct}%;background:${done?'var(--green)':'var(--gold)'}"></div></div>
       ${goalPlanLine(g)}
@@ -5930,7 +5963,7 @@ function delGoal(id){
   askDel('이 목표를 삭제할까요?',()=>{S.goals=S.goals.filter(x=>x.id!==id);commit()});
 }
 function addGoalDeposit(id){
-  const g=S.goals.find(x=>x.id===id);
+  const g=S.goals.find(x=>x.id===id); if(!g)return;
   const v=prompt(`'${g.name}'에 얼마를 넣었나요? (원)`);
   const amt=Math.round(+(v||'').replace(/[^0-9]/g,''));
   if(!amt||amt<=0)return;
@@ -6178,22 +6211,37 @@ function delDebt(id){
 
 /* ═════════ v4-2: 월간 예산 + 페이스 분석 ═════════ */
 /* 예산 조회 — rollover(이월)가 켜져 있으면 지난달 남은/초과분을 총액에 반영 */
+/* ── 그 달에 적용되는 예산 ──────────────────────────────────────────────
+ * 예산은 달마다 저장되는데, 예전엔 그 달 칸만 봐서 달이 바뀌면 예산이 사라졌다
+ * (매달 다시 넣어야 했고, 그래서 '이월' 도 쓸 수가 없었다). 그 달에 정한 게 없으면
+ * 가장 최근에 정한 예산을 그대로 이어 쓴다. 지운 달은 {off:true} 로 남겨, 지운 예산이
+ * 지난달 것으로 되살아나지 않게 한다. */
+const BUDGET_LOOKBACK=24;
+function budgetRaw(ym){
+  let m=ym;
+  for(let i=0;i<BUDGET_LOOKBACK&&m;i++){
+    const b=S.budgets[m];
+    if(isObj(b))return b.off?null:b;
+    m=prevYM(m);
+  }
+  return null;
+}
 function budgetOf(ym){
-  const b=S.budgets[ym]; if(!b)return null;
+  const b=budgetRaw(ym); if(!b)return null;
   if(!b.rollover) return b;
   const carry=budgetCarry(ym);
   return {...b, total:Math.max(0,(b.total||0)+carry), baseTotal:b.total||0, carry};
 }
 // 지난달 이월액: (지난달 예산 − 지난달 실제 지출). 남으면 +, 초과하면 −
 function budgetCarry(ym){
-  const pm=prevYM(ym), pb=S.budgets[pm];
+  const pm=prevYM(ym), pb=budgetRaw(pm);
   if(!pb||!pb.total)return 0;
   const prevTotal=pb.rollover?Math.max(0,(pb.total||0)+budgetCarryRaw(pm)):(pb.total||0);
   return Math.round(prevTotal-totals(pm).exp);
 }
 // 이월 계산이 무한 재귀하지 않게 한 단계만 거슬러 올라감
 function budgetCarryRaw(ym){
-  const pm=prevYM(ym), pb=S.budgets[pm];
+  const pm=prevYM(ym), pb=budgetRaw(pm);
   if(!pb||!pb.total)return 0;
   return Math.round((pb.total||0)-totals(pm).exp);
 }
@@ -6240,12 +6288,12 @@ function renderBudget(){
     ${(b.cats&&Object.keys(b.cats).length)?`<div class="divider"></div>${Object.entries(b.cats).map(([c,v])=>{
       const s=catSums(ym).find(x=>x[0]===c);const used=s?s[1]:0;
       const pc=v>0?Math.max(0,Math.min(100,used/v*100)):0;   // 환불로 음수가 되면 막대가 뒤집힌다
-      return`<div class="bd-row"><div class="bd-top"><span class="bd-name">${CAT_EMO[c]||''} ${c}</span><span class="bd-nums num">${fmtK(used)} / ${fmtK(v)}</span></div>
+      return`<div class="bd-row"><div class="bd-top"><span class="bd-name">${CAT_EMO[c]||''} ${esc(c)}</span><span class="bd-nums num">${fmtK(used)} / ${fmtK(v)}</span></div>
       <div class="bd-track"><div class="bd-fill" style="width:${Math.min(100,pc)}%;background:${pc>=100?'var(--terra)':pc>=80?'var(--gold)':'var(--green)'}"></div></div></div>`}).join('')}`:''}`;
 }
 let bdDraft=null;
 function openBudgetModal(){
-  const ym=thisYM(), b=S.budgets[ym];   // 편집은 항상 '원래 입력한 총액'으로 (이월분 제외)
+  const ym=thisYM(), b=budgetRaw(ym);   // 편집은 항상 '원래 입력한 총액'으로 (이월분 제외)
   bdDraft=b?JSON.parse(JSON.stringify(b)):{total:0,cats:{},rollover:false};
   renderBudgetModal();
 }
@@ -6259,7 +6307,7 @@ function renderBudgetModal(){
         <span style="color:var(--terra);cursor:pointer;font-weight:700" onclick="$('bd-total').value=${Math.round(pv.exp*0.9)}">−10%로 설정</span></div>`:''}</div>
     <div class="field"><label>카테고리별 예산 (선택)</label>
       ${cats.length?cats.map(([c,v])=>`<div class="row" style="padding:7px 10px;background:var(--bg);border-radius:10px;margin-bottom:6px">
-        <span style="font-size:.85rem;font-weight:600">${CAT_EMO[c]||''} ${c}</span>
+        <span style="font-size:.85rem;font-weight:600">${CAT_EMO[c]||''} ${esc(c)}</span>
         <span><b class="num" style="font-size:.85rem">${fmt(v)}</b> <button class="btn ghost sm" style="margin-left:6px" onclick="rmBdCat('${jsq(c)}')">✕</button></span></div>`).join(''):'<div class="tiny" style="margin-bottom:6px">카테고리별로도 나눠서 관리할 수 있어요.</div>'}
       <div class="grid2">
         <div class="field" style="margin-bottom:0"><select id="bd-cat">${EXP_CATS.map(([e,n])=>`<option>${esc(n)}</option>`).join('')}</select></div>
@@ -6269,7 +6317,7 @@ function renderBudgetModal(){
     <div class="field"><label style="display:flex;gap:8px;align-items:center;cursor:pointer">
         <input type="checkbox" id="bd-roll" style="width:auto" ${bdDraft.rollover?'checked':''} onchange="syncBd();renderBudgetModal()"> 지난달 남은 예산 이월</label>
       <div class="tiny" style="margin-top:4px">${(()=>{const c=budgetCarry(ym);
-        if(!S.budgets[pm]||!S.budgets[pm].total)return '지난달 예산 기록이 없어 이월할 금액이 없어요.';
+        if(!(budgetRaw(pm)||{}).total)return '지난달 예산 기록이 없어 이월할 금액이 없어요.';
         return c>=0?`지난달 예산이 <b class="pos">${fmt(c)}</b> 남았어요 → 켜면 이번 달 예산에 더해져요.`
                    :`지난달 예산을 <b class="neg">${fmt(Math.abs(c))}</b> 초과했어요 → 켜면 이번 달 예산에서 차감돼요.`;})()}</div></div>
     <div style="display:flex;gap:8px;margin-top:6px">
@@ -6292,8 +6340,9 @@ function saveBudget(){
   commit('예산을 저장했어요');
 }
 function delBudget(){
-  if(!confirm('이번 달 예산을 삭제할까요?'))return;
-  delete S.budgets[thisYM()];commit();
+  if(!confirm('예산을 삭제할까요? 다음 달부터도 예산 없이 갑니다.'))return;
+  // 지운 표시를 남긴다 — 그냥 지우면 지난달 예산이 다시 이어져 '지운 게 안 지워진다'
+  S.budgets[thisYM()]={off:true};commit('예산을 지웠어요');
 }
 
 /* ═════════ v4-3: 이상 거래 감지 ═════════ */
@@ -6303,7 +6352,7 @@ function detectAnomalies(){
   // 카테고리별 과거 3개월 평균 건당 금액
   const hist={};
   for(let i=1;i<=3;i++){
-    const d=new Date();d.setMonth(d.getMonth()-i);
+    const d=new Date();d.setDate(1);d.setMonth(d.getMonth()-i);   // 31일에 2월을 건너뛰지 않게
     monthTx(`${d.getFullYear()}-${pad(d.getMonth()+1)}`).filter(t=>realSpend(t)&&!t.fixedId)
       .forEach(t=>{(hist[t.cat]=hist[t.cat]||[]).push(t.amount)});
   }
@@ -6314,7 +6363,7 @@ function detectAnomalies(){
     if(hs&&hs.length>=3){
       const avg=hs.reduce((a,b)=>a+b,0)/hs.length;
       if(t.amount>=avg*2.5&&t.amount>=30000)
-        out.push({id:'big-'+t.id,emo:'📈',txt:`<b>${esc(t.memo||t.cat)}</b> ${fmt(t.amount)} — 평소 ${t.cat} 평균(${fmtK(avg)}원)의 <b>${(t.amount/avg).toFixed(1)}배</b>예요.`});
+        out.push({id:'big-'+t.id,emo:'📈',txt:`<b>${esc(t.memo||t.cat)}</b> ${fmt(t.amount)} — 평소 ${esc(t.cat)} 평균(${fmtK(avg)}원)의 <b>${(t.amount/avg).toFixed(1)}배</b>예요.`});
     }
   });
   // ② 중복 결제 의심 (같은 금액·같은 카테고리가 3일 내 2건 이상)
@@ -6334,7 +6383,7 @@ function detectAnomalies(){
   const newCats=[...new Set(recent.map(t=>t.cat))].filter(c=>!usedBefore.has(c));
   newCats.forEach(c=>{
     const sum=recent.filter(t=>t.cat===c).reduce((s,t)=>s+t.amount,0);
-    if(sum>=50000)out.push({id:'new-'+ym+'-'+c,emo:'🆕',txt:`최근 <b>${c}</b>에 ${fmt(sum)}을 썼어요. 이전 3개월엔 없던 항목이에요.`});
+    if(sum>=50000)out.push({id:'new-'+ym+'-'+c,emo:'🆕',txt:`최근 <b>${esc(c)}</b>에 ${fmt(sum)}을 썼어요. 이전 3개월엔 없던 항목이에요.`});
   });
   return out.filter(a=>!S.anomAck.includes(a.id)).slice(0,4);
 }
@@ -6377,7 +6426,7 @@ function renderBrief(){
       <div class="b-head">새 달이 시작됐어요. 지난달을 한 장으로 정리했어요.</div>
       <div class="b-line"><span>💸</span><span>${ymLabel(st.pm)} 지출 <b class="num">${fmt(st.pv.exp)}</b>${st.expD!==null?` (전전달 대비 <b class="${st.expD<=0?'pos':'neg'}">${st.expD>=0?'+':''}${st.expD.toFixed(0)}%</b>)`:''}</span></div>
       <div class="b-line"><span>💰</span><span>수입 <b class="num">${fmt(st.pv.inc)}</b> · 저축률 <b>${st.saveRate}%</b></span></div>
-      ${st.top?`<div class="b-line"><span>${CAT_EMO[st.top[0]]||'📊'}</span><span>가장 많이 쓴 곳은 <b>${st.top[0]}</b> (${fmtK(st.top[1])}원)</span></div>`:''}
+      ${st.top?`<div class="b-line"><span>${CAT_EMO[st.top[0]]||'📊'}</span><span>가장 많이 쓴 곳은 <b>${esc(st.top[0])}</b> (${fmtK(st.top[1])}원)</span></div>`:''}
       ${st.hs?`<div class="b-line"><span>🏅</span><span>지난달 Health Score <b>${st.hs.total}점</b></span></div>`:''}
       ${st.recv>0?`<div class="b-line"><span>🤝</span><span>아직 못 받은 돈 <b class="num">${fmtK(st.recv)}원</b>이 있어요</span></div>`:''}
       <div class="b-line"><span>🎯</span><span>${st.budget?`이번 달 예산 <b class="num">${fmtK(st.budget.total)}원</b> 설정됨`:'이번 달 예산을 아직 안 정했어요'}</span></div>
@@ -6397,6 +6446,7 @@ function closeBrief(){
 /* ═════════ v5-1: 위시리스트 + 쿨다운 ═════════ */
 const COOL_DAYS=14;
 function wishDaysLeft(w){
+  if(!w.date)return 0;                       // 날짜를 잃은 항목은 '쿨다운 끝' 으로 본다 (NaN일 남음 대신)
   const passed=Math.floor((new Date(todayStr())-new Date(w.date))/86400000);
   return Math.max(0,(w.cool||COOL_DAYS)-passed);
 }
@@ -6453,8 +6503,11 @@ function wishDecide(id,st){
   const w=S.wish.find(x=>x.id===id); if(!w)return;
   w.status=st; w.decidedAt=todayStr(); save();
   if(st==='bought'){
-    closeModal();
-    txDraft={id:null,type:'expense',date:todayStr(),amount:String(w.amount),cat:'쇼핑',memo:w.name,payKind:'card',payId:(S.cards[0]||{}).id||'',defended:true};
+    /* 입력창은 정식 경로로 연다 — 초안을 손으로 만들면 할부·실적 같은 칸의 기본값이 빠지고
+       직전 결제수단 대신 무조건 첫 카드가 골라졌다. 금액·이름만 채워 넘긴다. */
+    closeModal(); renderAll();
+    openTxModal();
+    Object.assign(txDraft,{amount:String(w.amount),memo:w.name,cat:'쇼핑',autoCat:false,defended:true});
     renderTxModal(); toast('지출로 기록할게요');
   }else{
     renderAll(); toast(`잘 참았어요! ${fmt(w.amount)} 아꼈어요 🌱`);
@@ -6707,7 +6760,7 @@ function renderIncome(){
         <text x="70" y="66" text-anchor="middle" font-size="11" fill="var(--sub)" font-weight="700">월평균</text>
         <text x="70" y="82" text-anchor="middle" font-size="14" fill="var(--ink)" font-weight="800">${fmtK(b.avg)}원</text></svg>
       <div style="flex:1;min-width:0">${b.byCat.slice(0,5).map(([c,v],i)=>
-        `<div class="row" style="padding:3px 0"><span style="font-size:.8rem"><span class="legend-dot" style="background:${colors[i]}"></span>${CAT_EMO[c]||''} ${c}</span>
+        `<div class="row" style="padding:3px 0"><span style="font-size:.8rem"><span class="legend-dot" style="background:${colors[i]}"></span>${CAT_EMO[c]||''} ${esc(c||'기타')}</span>
         <span class="num tiny" style="font-weight:700">${Math.round(v/b.total*100)}%</span></div>`).join('')}</div>
     </div>
     <div class="stat3" style="margin-top:12px">
@@ -6715,7 +6768,7 @@ function renderIncome(){
       <div class="cell"><div class="k">안정성</div><div class="v" style="color:${stab[1]}">${stab[0]}</div><div class="d tiny">변동 ${(b.cv*100).toFixed(0)}%</div></div>
       <div class="cell"><div class="k">의존도</div><div class="v" style="color:${depTxt[1]}">${depTxt[0]}</div><div class="d tiny">1위 ${Math.round(b.dep*100)}%</div></div>
     </div>
-    <div class="tiny" style="margin-top:8px">${b.dep>=0.8?'💡 수입이 한 곳에 몰려 있어요. 과외가 끊기면 타격이 커요 — 수입원을 하나 더 만들어두면 안전해요.':b.cv>=0.6?'💡 월별 수입 편차가 커요. 적은 달 기준으로 고정비를 잡아두면 흔들리지 않아요.':'💡 수입 구성이 안정적이에요. 이 페이스를 유지해보세요.'}</div>`;
+    <div class="tiny" style="margin-top:8px">${b.dep>=0.8?'💡 수입이 한 곳에 몰려 있어요. 그 수입이 끊기면 타격이 커요 — 수입원을 하나 더 만들어두면 안전해요.':b.cv>=0.6?'💡 월별 수입 편차가 커요. 적은 달 기준으로 고정비를 잡아두면 흔들리지 않아요.':'💡 수입 구성이 안정적이에요. 이 페이스를 유지해보세요.'}</div>`;
 }
 
 /* ═════════ v6-3: Health Score 히스토리 ═════════ */
@@ -6792,8 +6845,8 @@ function spendProfile(months){
   const bigCount=exp.filter(t=>t.amount>=avg*3).length;
   const bigShare=exp.filter(t=>t.amount>=avg*3).reduce((s,t)=>s+t.amount,0)/total;
   // 예산 준수율
-  const budKeys=Object.keys(S.budgets||{}).filter(k=>k<thisYM());
-  const kept=budKeys.filter(k=>totals(k).exp<=S.budgets[k].total).length;
+  const budKeys=Object.keys(S.budgets||{}).filter(k=>k<thisYM()&&(budgetRaw(k)||{}).total>0);
+  const kept=budKeys.filter(k=>totals(k).exp<=budgetRaw(k).total).length;
   const budRate=budKeys.length?kept/budKeys.length:null;
   const traits=[];
   traits.push(fixedSum/total>=0.4
@@ -7081,7 +7134,10 @@ function renderBills(){
   if(!credits.length){el.innerHTML=`<div class="card"><div class="empty">신용카드를 등록하면<br>이번 달·다음 달 결제 예정을 보여드려요</div></div>`;return}
   const ym=thisYM(), pm=prevYM(ym), nm=nextYM(ym);
   // 이번 달 결제일에 빠질 돈 = 지난달 사용분 / 다음 달 결제일 = 이번 달 사용분
-  const thisBill=credits.map(c=>({c,b:billOfMonth(c,pm)})).filter(x=>x.b.gross>0);
+  /* 앱을 쓰기 전부터 남아 있던 카드값(개시분)도 이번 결제일에 빠지는 돈이다. 예전엔 이 상자에서
+     빠져 있어서, 막 시작한 사람에게 '이번 달 결제 0원' 이 떴다(미결제 총액에는 들어 있는데). */
+  const thisBill=credits.map(c=>{const b=billOfMonth(c,pm), op=openPending(c);
+    return{c,b:op>0?{...b,gross:b.gross+op,net:b.net+op,open:op}:b};}).filter(x=>x.b.gross>0);
   const nextBill=credits.map(c=>({c,b:billOfMonth(c,ym)})).filter(x=>x.b.gross>0);
   const sum=arr=>arr.reduce((s,x)=>s+x.b.net,0);
   const box=(title,sub,arr,cls)=>`<div class="bill-box ${cls}">
@@ -7091,7 +7147,7 @@ function renderBills(){
     ${arr.length?arr.map(({c,b})=>{
       const acc=accById(c.accountId);
       return`<div class="bill-row"><span>${esc(c.name)} <span class="tiny">${c.payDay}일 · ${acc?esc(acc.name):'계좌 없음'}</span></span>
-        <span class="num" style="font-weight:700">${fmt(b.net)}${b.disc>0?` <span class="tiny pos">(−${fmtK(b.disc)})</span>`:''}</span></div>`
+        <span class="num" style="font-weight:700">${fmt(b.net)}${b.disc>0?` <span class="tiny pos">(−${fmtK(b.disc)})</span>`:''}${b.open?` <span class="tiny">(이전 이용분 ${fmtK(b.open)} 포함)</span>`:''}</span></div>`
     }).join(''):'<div class="tiny">해당 없음</div>'}
   </div>`;
   el.innerHTML=
@@ -7140,7 +7196,7 @@ function renderCardDetail(){
     ${cats.length?`<div class="card tight" style="margin-bottom:12px">
       <div style="font-weight:800;font-size:.88rem;margin-bottom:8px">카테고리별</div>
       ${cats.map(([k,v])=>`<div class="bill-row"><span>${CAT_EMO[k]||''} ${esc(k)}</span>
-        <span class="num" style="font-weight:700">${fmt(v)} <span class="tiny">${Math.round(v/spend*100)}%</span></span></div>`).join('')}
+        <span class="num" style="font-weight:700">${fmt(v)}${spend>0?` <span class="tiny">${Math.round(v/spend*100)}%</span>`:''}</span></div>`).join('')}
     </div>`:''}
     <div class="card tight">
       <div style="font-weight:800;font-size:.88rem;margin-bottom:4px">사용 내역</div>
@@ -7320,11 +7376,36 @@ function renderCatModal(){
       <button class="btn primary" style="flex:2" onclick="saveCats()">저장</button>
     </div>`);
 }
-function readCatInputs(){
-  const list=catList(catKind).slice();
-  list.forEach((c,i)=>{ const e=$('ct-e-'+i), n=$('ct-n-'+i);
-    if(e&&n) list[i]=[ (e.value.trim()||'💸'), n.value.trim() ]; });
-  return list.filter(c=>c[1]);
+/* 화면의 각 줄을 '원래 이름' 과 함께 읽는다.
+ * 예전엔 이름만 읽고 빈 칸을 걸러낸 뒤 **몇 번째 줄인지로** 옛 이름과 짝을 맞췄다.
+ * 칸 하나를 비우면 그 아래 줄이 모두 한 칸씩 밀려, 다른 카테고리의 내역이 엉뚱한 이름으로
+ * 바뀌었다. 이제 줄마다 원래 이름을 들고 다니고, 비운 칸은 원래 이름으로 둔다(지우기는 ✕). */
+function readCatRows(){
+  return catList(catKind).map((c,i)=>{ const e=$('ct-e-'+i), n=$('ct-n-'+i);
+    return {old:c[1], e:(e?e.value.trim():c[0])||'💸', n:(n?n.value.trim():c[1])||c[1]}; });
+}
+/* 카테고리 이름을 쓰는 곳 전부 — 하나라도 빠지면 그 자리만 옛 이름으로 남는다
+   (혜택의 적용 카테고리가 빠지면 적립이 조용히 끊긴다) */
+function renameCat(old,now){
+  S.tx.forEach(t=>{ if(t.cat===old)t.cat=now; });
+  S.fixed.forEach(f=>{ if(f.cat===old)f.cat=now; });
+  Object.values(S.budgets).forEach(b=>{ if(isObj(b)&&b.cats&&b.cats[old]!==undefined){ b.cats[now]=b.cats[old]; delete b.cats[old]; } });
+  S.cards.forEach(c=>{
+    if(Array.isArray(c.exclCats))c.exclCats=c.exclCats.map(x=>x===old?now:x);
+    (c.perks||[]).forEach(p=>{ if(p.cat===old)p.cat=now; });
+  });
+  S.quick.forEach(q=>{ if(isObj(q)&&q.cat===old)q.cat=now; });
+  S.quickHide=S.quickHide.map(k=>typeof k==='string'&&k.startsWith(old+'|')?now+k.slice(old.length):k);
+}
+/* 줄을 반영한다 — 이름 변경은 그 자리에서 내역까지 함께. ↑↓·✕·추가를 누를 때도 이걸 거치므로,
+   이름을 고친 채 순서를 바꿔도 내역이 옛 이름에 남지 않는다. 실패하면 null. */
+function applyCatRows(rows){
+  const names=rows.map(r=>r.n);
+  if(new Set(names).size!==names.length){ toast('중복된 이름이 있어요'); return null; }
+  let renamed=0;
+  rows.forEach(r=>{ if(r.n!==r.old){ renameCat(r.old,r.n); renamed++; } });
+  writeCats(rows.map(r=>[r.e,r.n]));
+  return {list:catList(catKind),renamed};
 }
 function writeCats(list){
   S.cats=S.cats||{}; S.cats[catKind]=list;
@@ -7333,38 +7414,28 @@ function writeCats(list){
 function addCat(){
   const e=val('ct-new-e').trim()||'💸', n=val('ct-new-n').trim();
   if(!n)return toast('카테고리 이름을 입력해주세요');
-  const list=readCatInputs();
-  if(list.some(c=>c[1]===n))return toast('같은 이름이 이미 있어요');
-  list.push([e,n]); writeCats(list); save(); renderCatModal(); toast('추가했어요');
+  const rows=readCatRows();
+  if(rows.some(r=>r.n===n))return toast('같은 이름이 이미 있어요');
+  const ap=applyCatRows(rows); if(!ap)return;
+  writeCats(ap.list.concat([[e,n]])); save(); renderCatModal(); toast('추가했어요');
 }
 function moveCat(i,d){
-  const list=readCatInputs(), j=i+d;
-  if(j<0||j>=list.length)return;
-  [list[i],list[j]]=[list[j],list[i]]; writeCats(list); save(); renderCatModal();
+  const ap=applyCatRows(readCatRows()); if(!ap)return;
+  const list=ap.list.slice(), j=i+d;
+  if(j>=0&&j<list.length){ [list[i],list[j]]=[list[j],list[i]]; writeCats(list); }
+  save(); renderCatModal();
 }
 function rmCat(i){
-  const list=readCatInputs(), c=list[i]; if(!c)return;
+  const ap=applyCatRows(readCatRows()); if(!ap)return;
+  const list=ap.list.slice(), c=list[i]; if(!c)return;
   const n=S.tx.filter(t=>t.cat===c[1]).length;
-  if(n)return toast(`'${c[1]}'는 내역 ${n}건에서 쓰이고 있어 삭제할 수 없어요`);
+  if(n){ save(); renderCatModal(); return toast(`'${c[1]}'는 내역 ${n}건에서 쓰이고 있어 삭제할 수 없어요`); }
+  if(list.length<=1)return toast('카테고리가 최소 1개는 있어야 해요');
   list.splice(i,1); writeCats(list); save(); renderCatModal(); toast('삭제했어요');
 }
 function saveCats(){
-  const before=catList(catKind).map(c=>c[1]);
-  const list=readCatInputs();
-  if(!list.length)return toast('카테고리가 최소 1개는 있어야 해요');
-  const names=list.map(c=>c[1]);
-  if(new Set(names).size!==names.length)return toast('중복된 이름이 있어요');
-  // 이름이 바뀐 카테고리는 기존 내역/예산/고정에도 반영
-  let renamed=0;
-  before.forEach((old,i)=>{ const now=names[i];
-    if(now&&old!==now){
-      S.tx.forEach(t=>{ if(t.cat===old)t.cat=now; });
-      S.fixed.forEach(f=>{ if(f.cat===old)f.cat=now; });
-      Object.values(S.budgets).forEach(b=>{ if(b.cats&&b.cats[old]!==undefined){ b.cats[now]=b.cats[old]; delete b.cats[old]; } });
-      S.cards.forEach(c=>{ if(Array.isArray(c.exclCats))c.exclCats=c.exclCats.map(x=>x===old?now:x); });
-      renamed++;
-    }});
-  writeCats(list); commit(renamed?`저장했어요 · 이름 변경 ${renamed}건 반영`:'저장했어요');
+  const ap=applyCatRows(readCatRows()); if(!ap)return;
+  commit(ap.renamed?`저장했어요 · 이름 변경 ${ap.renamed}건 반영`:'저장했어요');
 }
 function resetCats(){
   if(!confirm('카테고리를 기본값으로 되돌릴까요? (기존 내역의 카테고리 이름은 그대로 남아요)'))return;

@@ -246,4 +246,143 @@ const ev = async (p, fn, arg) => { try { return await p.evaluate(fn, arg); } cat
   await c.ctx.close();
 }
 
+
+/* ══════ ⑤ 예산은 다음 달에도 이어진다 ══════
+   예산이 달 단위로만 저장돼서, 달이 바뀌면 홈이 다시 '설정하기' 로 돌아갔다.
+   매달 다시 넣지 않으면 예산이 없고, 그래서 '지난달 남은 예산 이월' 도 쓸 수가 없었다. */
+{
+  const { ctx, p, errs } = await at('2026-11-20T10:00:00+09:00');
+  await ev(p, () => {
+    S.accounts = [{ id: 'chk', type: 'checking', name: '주거래', balance: 3000000, cur: 'KRW' }];
+    S.cards = []; S.fixed = []; S.autoLog = {}; S.budgets = {};
+    S.tx = [];
+    for (let i = 1; i <= 10; i++) S.tx.push({ id: 'n' + i, type: 'expense', date: `2026-11-${String(i).padStart(2, '0')}`,
+      amount: 80000, cat: '식비', memo: '밥', payKind: 'cash' });
+    S.settings.setupAt = '2026-11-01';
+    _discInvalidate(); save();
+    openBudgetModal(); $('bd-total').value = '1,000,000'; $('bd-roll').checked = true; syncBd();
+    $('bd-cat').value = '식비'; $('bd-cval').value = '500000'; addBdCat();
+    saveBudget();
+  });
+  const blob = await p.evaluate(() => localStorage.getItem('claudeflow_v1'));
+  await ctx.close();
+
+  const c = await at('2026-12-03T10:00:00+09:00');
+  const r = await ev(c.p, (d) => {
+    localStorage.setItem('claudeflow_v1', d); reloadStateFromStorage(); switchView('home');
+    const b = budgetOf(thisYM());
+    return { total: b && b.total, base: b && b.baseTotal, carry: b && b.carry, cat: b && b.cats && b.cats['식비'],
+      card: document.getElementById('budget-card').innerText };
+  }, blob);
+  ok('달이 바뀌어도 예산이 이어진다', !!r.base && r.base === 1000000, `${r.base ?? r._err}`);
+  ok('  카테고리 예산도 함께', r.cat === 500000, String(r.cat));
+  ok('  지난달 남은 20만원이 이월된다', r.carry === 200000 && r.total === 1200000, `이월 ${r.carry} · 합계 ${r.total}`);
+  ok('  홈이 "설정하기" 로 돌아가지 않는다', !/설정하기/.test(r.card || ''), (r.card || '').slice(0, 40));
+
+  // 이번 달만 지우면 다음 달부터는 예산이 없다 (지운 걸 지난달 것으로 되살리지 않는다)
+  const r2 = await ev(c.p, () => {
+    delBudget();
+    return { now: budgetOf(thisYM()), card: document.getElementById('budget-card').innerText };
+  });
+  ok('지우면 지난달 것이 되살아나지 않는다', r2.now === null && /설정하기/.test(r2.card || ''), JSON.stringify(r2.now));
+
+  // 이번 달 금액을 바꾸면 이번 달부터 그 금액 — 지난달 기록은 그대로
+  const r3 = await ev(c.p, () => {
+    openBudgetModal(); $('bd-total').value = '700000'; saveBudget();
+    return { now: budgetOf(thisYM()).total, prev: S.budgets['2026-11'].total };
+  });
+  ok('  다시 정하면 이번 달부터 새 금액', r3.now === 700000 && r3.prev === 1000000, `${r3.now} · 지난달 ${r3.prev}`);
+  ok('  오류 없음', c.errs.length === 0 && errs.length === 0, [...errs, ...c.errs].join(' | '));
+  await c.ctx.close();
+}
+
+
+/* ══════ ⑥ 카테고리 이름 바꾸기가 다른 카테고리를 망가뜨리지 않는다 ══════
+   이름 변경은 '몇 번째 줄' 로 짝을 맞췄는데, 빈 칸을 걸러내면서 줄이 한 칸씩 밀렸다.
+   이름 하나를 지우고 저장하면 그 아래 카테고리의 내역이 전부 엉뚱한 이름으로 바뀌었다. */
+{
+  const { ctx, p, errs } = await at('2026-11-20T10:00:00+09:00');
+  const seed = () => {
+    S.accounts = [{ id: 'chk', type: 'checking', name: '주거래', balance: 1, cur: 'KRW' }];
+    S.cats = null; S.fixed = []; S.budgets = {};
+    S.cards = [{ id: 'c1', type: 'credit', name: '카드', accountId: 'chk', payDay: 14, tiers: [], exclCats: [],
+      perks: [{ id: 'p', name: '커피', cat: '카페/간식', kind: 'percent', value: 10, tier: 0 }] }];
+    S.tx = [['식비', 'a'], ['카페/간식', 'b'], ['배달', 'c'], ['편의점', 'd']].map(([cat, id]) =>
+      ({ id, type: 'expense', date: '2026-11-10', amount: 1000, cat, memo: id, payKind: 'card', payId: 'c1' }));
+    _discInvalidate(); save();
+  };
+  const cats = () => Object.fromEntries(S.tx.map((t) => [t.id, t.cat]));
+  const r1 = await ev(p, (src) => { (0, eval)(src)(); openCatModal('exp');
+    $('ct-n-1').value = '';                       // '카페/간식' 이름 칸을 비우고
+    $('ct-n-2').value = '배달음식';               // '배달' 은 이름을 바꿨다
+    saveCats();
+    return { cats: Object.fromEntries(S.tx.map((t) => [t.id, t.cat])), list: catList('exp').slice(0, 4).map((c) => c[1]) };
+  }, `(${seed.toString()})`);
+  ok('빈 칸 하나 때문에 다른 내역의 카테고리가 바뀌지 않는다',
+    r1.cats && r1.cats.b === '카페/간식' && r1.cats.d === '편의점', JSON.stringify(r1.cats || r1._err));
+  ok('  바꾼 이름은 그 내역에만 반영된다', r1.cats && r1.cats.c === '배달음식', JSON.stringify(r1.cats));
+  ok('  비운 칸은 원래 이름으로 남는다 (지우기는 ✕ 로만)', (r1.list || []).join(',') === '식비,카페/간식,배달음식,편의점', (r1.list || []).join(','));
+
+  // 이름을 바꾸고 저장하기 전에 ↑ 를 눌러도 내역이 함께 따라간다
+  const r2 = await ev(p, (src) => { (0, eval)(src)(); openCatModal('exp');
+    $('ct-n-1').value = '커피'; moveCat(3, -1);
+    saveCats();
+    const names = catList('exp').map((c) => c[1]);
+    return { b: S.tx.find((t) => t.id === 'b').cat, inList: names.includes(S.tx.find((t) => t.id === 'b').cat),
+      perk: S.cards[0].perks[0].cat };
+  }, `(${seed.toString()})`);
+  ok('이름을 바꾼 뒤 순서를 옮겨도 내역이 새 이름을 따라간다', r2.b === '커피' && r2.inList === true, `${r2.b ?? r2._err} · 목록에 ${r2.inList}`);
+  ok('  카드 혜택의 적용 카테고리도 따라간다 (적립이 끊기지 않게)', r2.perk === '커피', String(r2.perk));
+  ok('  오류 없음', errs.length === 0, errs.join(' | '));
+  await ctx.close();
+}
+
+
+/* ══════ ⑦ 카드를 지워도 그 카드로 내던 고정비가 증발하지 않는다 ══════
+   지운 카드를 가리킨 고정비는 매달 자동 기록되면서 어느 통장에서도 빠지지 않고
+   카드값에도 잡히지 않았다 — 지출로는 보이는데 잔액은 그대로인 '증발한 돈' 이 됐다. */
+{
+  const { ctx, p, errs } = await at('2026-11-20T10:00:00+09:00');
+  const r = await ev(p, () => {
+    S.accounts = [{ id: 'chk', type: 'checking', name: '주거래', balance: 1000000, cur: 'KRW' }];
+    S.cards = [{ id: 'c1', type: 'credit', name: '없앨 카드', accountId: 'chk', payDay: 14, tiers: [], perks: [], exclCats: [] }];
+    S.fixed = [{ id: 'tel', kind: 'expense', name: '통신비', amount: 55000, day: 25, cat: '통신', payKind: 'card', payId: 'c1',
+      active: true, from: '', to: '', since: '2026-11-01' }];
+    S.tx = []; S.autoLog = {}; S.settings.setupAt = '2026-11-01'; S.settings.lastPay = { payKind: 'card', payId: 'c1' };
+    _discInvalidate(); save();
+    delCard('c1');
+    return { pk: S.fixed[0].payKind, pid: S.fixed[0].payId, cards: S.cards.length, last: S.settings.lastPay };
+  });
+  ok('카드를 지우면 그 카드로 내던 고정비는 연결 계좌로 바뀐다', r.pk === 'account' && r.pid === 'chk', `${r.pk ?? r._err} ${r.pid}`);
+  ok('  카드는 지워졌다', r.cards === 0, String(r.cards));
+  ok('  다음 입력이 지운 카드로 시작하지 않는다', r.last === null, JSON.stringify(r.last));
+  const blob = await p.evaluate(() => localStorage.getItem('claudeflow_v1'));
+  await ctx.close();
+  const c = await at('2026-11-26T10:00:00+09:00');
+  const bal = await ev(c.p, (d) => { localStorage.setItem('claudeflow_v1', d); reloadStateFromStorage(); return accById('chk').balance; }, blob);
+  ok('  결제일이 지나면 통장에서 실제로 빠진다', bal === 1000000 - 55000, String(bal?._err || bal));
+  ok('  오류 없음', errs.length === 0 && c.errs.length === 0, [...errs, ...c.errs].join(' | '));
+  await c.ctx.close();
+}
+
+
+/* ══════ ⑧ 31일에도 '지난 몇 달' 이 2월을 건너뛰지 않는다 ══════
+   오늘 날짜에서 setMonth(-1) 을 하면, 3월 31일 → '2월 31일' → 3월 3일이 된다.
+   그래서 31일에는 6개월 추이에 이번 달이 두 번 나오고 2월이 빠졌다. */
+{
+  const { ctx, p } = await at('2027-03-31T12:00:00+09:00');
+  const r = await ev(p, () => {
+    S.accounts = [{ id: 'chk', type: 'checking', name: '주거래', balance: 1, cur: 'KRW' }];
+    S.cards = []; S.fixed = []; S.tx = [];
+    ['2026-10', '2026-11', '2026-12', '2027-01', '2027-02', '2027-03'].forEach((m, i) =>
+      S.tx.push({ id: 'x' + i, type: 'expense', date: m + '-15', amount: 1000 * (i + 1), cat: '식비', memo: 'a', payKind: 'cash' }));
+    _discInvalidate(); save();
+    return { trend: cashflowPlan().trend.map((t) => t.ym), later: monthsLater(11) };
+  });
+  ok('31일에도 6개월 추이에 2월이 들어 있다', (r.trend || []).includes('2027-02') && new Set(r.trend).size === r.trend.length,
+    (r.trend || []).join(',') || r._err);
+  ok('  "11개월 뒤" 가 한 달 밀리지 않는다', r.later === '2028년 2월', r.later);
+  await ctx.close();
+}
+
 await b.close();

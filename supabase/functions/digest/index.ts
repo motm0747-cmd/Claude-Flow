@@ -291,7 +291,18 @@ function computeDigest(data: any) {
 
   // 4) 예산 80% 경고 — 실행형
   const ym = today.slice(0, 7);
-  const budget = data?.budgets?.[ym];
+  // 그 달에 정한 예산이 없으면 가장 최근 예산을 이어 쓴다 — 앱(budgetRaw)과 같은 규칙.
+  // {off:true} 는 '지웠다' 는 표시라 거기서 멈춘다.
+  const budget = (() => {
+    const bs = data?.budgets || {};
+    let [y, m] = ym.split("-").map(Number);
+    for (let i = 0; i < 24; i++) {
+      const b = bs[`${y}-${String(m).padStart(2, "0")}`];
+      if (b && typeof b === "object") return b.off ? null : b;
+      m -= 1; if (m < 1) { m = 12; y -= 1; }
+    }
+    return null;
+  })();
   if (budget?.total > 0) {
     let mExp = 0;
     for (const t of tx) if (t?.type === "expense" && t.date?.slice(0, 7) === ym) mExp += (+t.amount || 0);
