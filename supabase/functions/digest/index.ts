@@ -192,6 +192,7 @@ function cashflowRiskItem(data: any, today: string, ym: string): Item | null {
   const expF = fixedAll.filter((f: any) => (f.kind || "expense") !== "income");
   const accounts: any[] = Array.isArray(data?.accounts) ? data.accounts : [];
   const cards: any[] = Array.isArray(data?.cards) ? data.cards : [];
+  const creditIds = new Set(cards.filter((c) => c?.type === "credit").map((c) => c.id));
   const forced = accounts.filter((a) => (a.type === "saving" || a.type === "housing") && (+a.monthly || 0) > 0 && (!a.maturity || a.maturity >= today));
   const avg = recentAvgTs(tx, today);
   const expFixed = expF.reduce((s: number, f: any) => s + (+f.amount || 0), 0);
@@ -204,7 +205,8 @@ function cashflowRiskItem(data: any, today: string, ym: string): Item | null {
     const d = addDaysTs(today, i), dom = +d.slice(8, 10);
     if (i > 0) {
       for (const f of incF) if (+f.day === dom) bal += (+f.amount || 0);
-      for (const f of expF) if (+f.day === dom && f.payKind !== "card") bal -= (+f.amount || 0);
+      // 신용카드로 내는 고정비만 카드 결제일에 모아서 빠진다 — 체크카드는 그날 통장에서 바로
+      for (const f of expF) if (+f.day === dom && !(f.payKind === "card" && creditIds.has(f.payId))) bal -= (+f.amount || 0);
       for (const a of forced) if (+a.payDay === dom) bal -= (+a.monthly || 0);
       for (const c of cards) {
         if (c?.type !== "credit" || !(+c.payDay > 0) || +c.payDay !== dom) continue;
