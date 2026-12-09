@@ -898,7 +898,7 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
 
 <script>
 /* ═════════ 데이터 & 저장 ═════════ */
-const APP_BUILD='20261209-vary';
+const APP_BUILD='20261209-fixperk';
 const KEY='claudeflow_v1';
 const BROKEN_KEY='claudeflow_broken';   // 읽지 못한 원본을 옮겨 두는 곳(복구용)
 const store={
@@ -1469,6 +1469,50 @@ function perkEstimates(card,ym,extra){ // 혜택별 이번 달 예상 적립액 
     return{p,active,est:active?Math.round(est):0,n:use.length,boostN,capped};
   });
 }
+/* ── 카드로 내는 고정비와 혜택 ─────────────────────────────────────────
+ * 고정비가 카드로 나가면 자동 기록되는 거래(가맹점=고정비 이름, 카테고리=고정비 카테고리)가
+ * 다른 카드 결제와 똑같이 혜택 엔진을 탄다 — 청구할인은 결제 예정액에서, 적립은 적립으로.
+ * 문제는 두 가지였다.
+ *   · 보이지 않았다: 고정비에 혜택이 걸리는지, 얼마나 깎이는지 알 길이 없었다
+ *   · 앞날 계산에서 빠졌다: 아직 결제일이 안 온 이번 달 고정비는 다음 카드값 추정에 없었고,
+ *     그 다음 회차 카드값은 할인 전 금액(gross)으로 잡혔다
+ * fixedPerks 는 고정비 한 건에 걸리는 혜택을 낸다. 같은 혜택을 다른 결제와 나눠 쓰는 월
+ * 한도까지는 모르므로 '이 건만 보면' 의 값이다(한도는 이 건 금액 안에서만 적용). */
+function fixedPerks(f,ym){
+  if(!f||(f.kind||'expense')==='income'||f.payKind!=='card')return[];
+  const card=cardById(f.payId); if(!card||!(card.perks||[]).length)return[];
+  const M=ym||thisYM(), tier=activeTierOf(card,M), tiers=card.tiers||[];
+  const t={type:'expense',payKind:'card',payId:card.id,amount:+f.amount||0,cat:f.cat,memo:f.name,months:1,date:domDate(f.day,M)};
+  return card.perks.filter(p=>perkMatch(p,t,card)).map(p=>{
+    const need=p.tier===undefined?1:p.tier;
+    const active=need===0||!tiers.length||tier>=need;
+    let v=p.kind==='percent'?t.amount*(+p.value||0)/100:(+p.value||0);
+    if((p.capM||0)>0)v=Math.min(v,p.capM);
+    return{p,v:Math.round(v),bill:!!p.bill,active,card};
+  });
+}
+const fixedBillDisc=(f,ym)=>fixedPerks(f,ym).filter(x=>x.active&&x.bill).reduce((s,x)=>s+x.v,0);
+/* 이번 달에 아직 기록되지 않은(결제일 전) 이 카드의 고정비 — 할인 반영 */
+function cardFixedAhead(card,ym){
+  return S.fixed.filter(f=>(f.kind||'expense')!=='income'&&f.payKind==='card'&&f.payId===card.id
+      &&fixedActiveOn(f,ym)&&fixedOnDate(f,domDate(f.day,ym))&&!autoDone('fx',f.id,ym)
+      &&!S.tx.some(t=>t.fixedId===f.id&&ymOf(t.date)===ym))
+    .reduce((s,f)=>s+Math.max(0,(+f.amount||0)-fixedBillDisc(f,ym)),0);
+}
+/* 다음 회차 이후 카드값 추정 — 이번 달 사용액(청구할인 뺀 값) + 아직 안 나간 고정비 */
+function cardCycleEstimate(card,ym){
+  return Math.max(0,cardMonthSpend(card.id,ym)-monthBillDisc(card,ym))+cardFixedAhead(card,ym);
+}
+function fixedPerkLine(f){
+  const ps=fixedPerks(f); if(!ps.length)return'';
+  const on=ps.filter(x=>x.active), off=ps.filter(x=>!x.active);
+  const bill=on.filter(x=>x.bill).reduce((s,x)=>s+x.v,0), earn=on.filter(x=>!x.bill).reduce((s,x)=>s+x.v,0);
+  const bits=[];
+  if(bill>0)bits.push(`청구할인 <b>−${fmt(bill)}</b> → 실제 ${fmt(Math.max(0,f.amount-bill))}`);
+  if(earn>0)bits.push(`적립 +${fmt(earn)}`);
+  if(!bits.length&&off.length)return`<span style="color:var(--faint)">💳 ${esc(off[0].p.name||'혜택')} — 전월 실적 미달로 이번 달은 적용 안 돼요</span>`;
+  return bits.length?`<span style="color:var(--accent-deep)">💳 ${bits.join(' · ')}</span>`:'';
+}
 function cardMonthSpend(cardId,ym){ // 실적: 이번 달 승인액
   return monthTx(ym).filter(t=>t.type==='expense'&&t.payKind==='card'&&t.payId===cardId).reduce((s,t)=>s+t.amount,0);
 }
@@ -1642,7 +1686,7 @@ function safeSpend(){
       if(domIn(c.payDay,ym)!==dom)return;
       seen[c.id]=(seen[c.id]||0)+1;
       // 첫 결제일은 실제 미결제액, 그 뒤는 이번 달 사용 페이스로 추정
-      const amt=seen[c.id]===1?Math.round(creditPendingNet(c)):Math.round(cardMonthSpend(c.id,thisYM()));
+      const amt=seen[c.id]===1?Math.round(creditPendingNet(c)):Math.round(cardCycleEstimate(c,thisYM()));
       if(amt>0){minus+=amt; items.push({d,n:c.name||'카드',v:amt,t:'card',est:seen[c.id]>1})}
     });
   }
@@ -3033,7 +3077,8 @@ function fixedRow(f){
       ${vary?'<span class="badge blue">매달 달라요</span>':''}${wait?'<span class="badge accent">금액 확인</span>':''}</div>
       <div class="a-sub">매월 ${f.day}일${f.cat?` · ${esc(f.cat)}`:''} · ${isInc?'입금':'출금'} ${esc(pay)}</div>
       ${vary?`<div class="a-sub">${vn?`예상 금액 = 최근 ${vn}달 평균`:'예상 금액 = 처음 입력한 값 (실제 금액을 기록하면 평균으로 바뀌어요)'}</div>`:''}
-      <div class="a-sub">📅 ${fixedPeriodLabel(f)}</div></div>
+      <div class="a-sub">📅 ${fixedPeriodLabel(f)}</div>
+      ${isInc?'':(()=>{const l=fixedPerkLine(f);return l?`<div class="a-sub">${l}</div>`:''})()}</div>
     <div class="a-amt num" style="color:${isInc?'var(--green)':'var(--ink)'}">${vary?'약 ':''}${isInc?'+':'−'}${fmt(f.amount)}</div>
   </div>`;
 }
@@ -3079,6 +3124,7 @@ function openFixedModal(id,presetKind){
         ${(f&&+f.day>28)?`<div class="tiny" style="margin-top:4px">2월처럼 짧은 달은 <b>그 달 마지막 날</b>에 기록돼요.</div>`:''}</div>
     </div>
     ${f?'':`<div class="tiny" id="fx-start-hint" style="margin:-6px 0 12px"></div>`}
+    ${isInc?'':`<div class="tiny" id="fx-perk" style="margin:-4px 0 12px"></div>`}
     ${isInc?`<div class="field"><label class="cb-row"><input type="checkbox" id="fx-vary" ${f&&f.vary?'checked':''}
         onchange="$('fx-amt-l').textContent=this.checked?'예상 금액 (원)':'금액 (원)';$('fx-vary-hint').style.display=this.checked?'':'none';$('fx-auto-hint').style.display=this.checked?'none':''">
         <span>매달 금액이 달라요 (스케줄제 알바·프리랜서)</span></label>
@@ -3086,7 +3132,7 @@ function openFixedModal(id,presetKind){
         예상 금액은 실제로 받은 <b>최근 3달 평균</b>으로 알아서 바뀌고, '쓸 수 있는 돈'·현금흐름은 이 값으로 계산해요.</div></div>`:''}
     <div class="grid2">
       <div class="field"><label>카테고리</label><select id="fx-cat">${cats.map(([e,n])=>`<option ${f&&f.cat===n?'selected':''}>${esc(n)}</option>`).join('')}</select></div>
-      <div class="field"><label>${isInc?'입금 계좌':'결제수단'}</label><select id="fx-pay">
+      <div class="field"><label>${isInc?'입금 계좌':'결제수단'}</label><select id="fx-pay" onchange="fxPerkHint()">
         ${isInc?'':S.cards.map(c=>`<option value="card|${c.id}" ${f&&f.payKind==='card'&&f.payId===c.id?'selected':''}>${esc(c.name)}</option>`).join('')}
         ${S.accounts.filter(a=>isInc?true:a.type==='checking').map(a=>`<option value="account|${a.id}" ${f&&f.payKind==='account'&&f.payId===a.id?'selected':''}>${ACC_META[a.type].emo} ${esc(a.name)}</option>`).join('')}
         <option value="cash|" ${f&&f.payKind==='cash'?'selected':''}>현금</option>
@@ -3105,7 +3151,22 @@ function openFixedModal(id,presetKind){
       ${f?`<button class="btn ghost" style="flex:1" onclick="delFixed('${f.id}')">삭제</button>`:''}
       <button class="btn primary" style="flex:2" onclick="saveFixed('${f?f.id:''}')">저장</button>
     </div>`);
-  fxStartHint();
+  fxStartHint(); fxPerkHint();
+  ['fx-name','fx-amt','fx-day'].forEach(k=>{const e=$(k); if(e)e.addEventListener('input',fxPerkHint);});
+  const ce=$('fx-cat'); if(ce)ce.addEventListener('change',fxPerkHint);
+}
+/* 고정비를 카드로 낼 때 — 어떤 혜택이 걸리는지 입력하는 동안 보여준다 */
+function fxPerkHint(){
+  const el=$('fx-perk'); if(!el)return;
+  const[pk,pi]=(val('fx-pay')||'').split('|');
+  const card=pk==='card'?cardById(pi):null;
+  if(!card){el.innerHTML='';return;}
+  const f={kind:'expense',name:val('fx-name'),amount:Math.round(numVal('fx-amt')||0),day:numVal('fx-day')||1,cat:val('fx-cat'),payKind:'card',payId:pi};
+  const line=f.amount>0?fixedPerkLine(f):'';
+  const hasMerch=(card.perks||[]).some(p=>perkMerchants(p).length);
+  el.innerHTML=line||((card.perks||[]).length
+    ?`💳 ${esc(card.name)} 혜택 중 이 고정비에 걸리는 건 없어요.${hasMerch?' 가맹점으로 정한 혜택은 <b>이름에 가맹점 이름</b>(예: SKT, 넷플릭스)이 들어가야 적용돼요.':''}`
+    :'');
 }
 function fxSeg(btn,id){
   const k=btn.dataset.k;
@@ -5022,7 +5083,7 @@ function cashflowPlan(days){
         if(domIn(c.payDay,dym)!==dom)return;
         seen[c.id]=(seen[c.id]||0)+1;
         // 첫 결제일은 실제 미결제액, 그 다음부터는 이번 달 사용 페이스로 추정
-        const amt=seen[c.id]===1?Math.round(creditPendingNet(c)):Math.round(cardMonthSpend(c.id,ym));
+        const amt=seen[c.id]===1?Math.round(creditPendingNet(c)):Math.round(cardCycleEstimate(c,ym));
         if(amt>0){bal-=amt;ev.push({t:'card',n:c.name,v:amt,est:seen[c.id]>1})}
       });
       bal-=dayVar;
