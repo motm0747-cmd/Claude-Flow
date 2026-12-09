@@ -24,8 +24,8 @@ let r = await p.evaluate(() => {
     {id:'f2',kind:'expense',name:'월세',amount:600000,day:D(3),cat:'주거',payKind:'account',payId:'chk',active:true},
     {id:'f3',kind:'expense',name:'넷플릭스',amount:13500,day:D(4),cat:'구독',payKind:'card',payId:'c1',active:true},
   ];
-  // 카드 미결제 30만원
-  S.tx=[{id:uid(),type:'expense',date:t,amount:300000,cat:'식비',memo:'장보기',payKind:'card',payId:'c1',months:1,paidPortions:0}];
+  // 카드 미결제 30만원 — 지난달 사용분이라 다가오는 결제일에 빠진다 (이번 달 사용분은 다음 달 결제일)
+  S.tx=[{id:uid(),type:'expense',date:prevYM(thisYM())+'-15',amount:300000,cat:'식비',memo:'장보기',payKind:'card',payId:'c1',months:1,paidPortions:0}];
   S.budgets={}; S.settings.buffer=0;
   _discInvalidate(); save();
   return {s:safeSpend(), hz:nextIncomeDate()};

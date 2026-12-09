@@ -153,28 +153,36 @@ function recentAvgTs(tx: any[], today: string): { inc: number; exp: number } {
   }
   return n ? { inc: Math.round(inc / n), exp: Math.round(exp / n) } : { inc: 0, exp: 0 };
 }
-function monthDiffTs(a: string, b: string): number {
-  const [y1, m1] = a.split("-").map(Number), [y2, m2] = b.split("-").map(Number);
-  return (y2 - y1) * 12 + (m2 - m1);
-}
 function portionAmtTs(t: any, k: number): number {
   const n = t.months || 1, base = Math.floor((+t.amount || 0) / n);
   return k === n - 1 ? (+t.amount || 0) - base * (n - 1) : base;
 }
-function creditPendingGrossTs(tx: any[], cardId: string, todayYm: string): number {
+function ymAddTs(ym: string, k: number): string {
+  const [y, m] = ym.split("-").map(Number), d = new Date(y, m - 1 + k, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+/* P월 결제일에 나가는 돈(할인 전). 신용카드는 그 달 사용분을 다음 달 결제일에 낸다 —
+   할부도 회차마다 같다 (앱 index.html 의 cardBill 과 같은 규칙).
+   first=true 면 전달까지 안 낸 회차 전부 + 앱 쓰기 전 이용분, false 면 정확히 전달 사용분만. */
+function cardBillTs(tx: any[], card: any, P: string, first: boolean): number {
+  const last = ymAddTs(P, -1);
   let s = 0;
   for (const t of tx) {
-    if (t?.type !== "expense" || t.payKind !== "card" || t.payId !== cardId) continue;
-    const n = t.months || 1;
-    const due = Math.max(0, Math.min(n, monthDiffTs(String(t.date).slice(0, 7), todayYm) + 1));
-    const paid = t.paidPortions || 0;
-    for (let k = paid; k < due; k++) s += portionAmtTs(t, k);
+    if (t?.type !== "expense" || t.payKind !== "card" || t.payId !== card.id) continue;
+    const n = t.months || 1, start = String(t.date).slice(0, 7);
+    for (let k = t.paidPortions || 0; k < n; k++) {
+      const u = ymAddTs(start, k);
+      if (u > last) break;
+      if (!first && u !== last) continue;
+      s += portionAmtTs(t, k);
+    }
   }
+  if (first) s += Math.max(0, Math.round(+card?.open?.pending || 0));
   return s;
 }
-function cardMonthSpendTs(tx: any[], cardId: string, ym: string): number {
+function cardLumpSpendTs(tx: any[], cardId: string, ym: string): number {
   let s = 0;
-  for (const t of tx) if (t?.type === "expense" && t.payKind === "card" && t.payId === cardId && t.date?.slice(0, 7) === ym) s += (+t.amount || 0);
+  for (const t of tx) if (t?.type === "expense" && t.payKind === "card" && t.payId === cardId && (t.months || 1) <= 1 && t.date?.slice(0, 7) === ym) s += (+t.amount || 0);
   return s;
 }
 function cashflowRiskItem(data: any, today: string, ym: string): Item | null {
@@ -201,7 +209,10 @@ function cashflowRiskItem(data: any, today: string, ym: string): Item | null {
       for (const c of cards) {
         if (c?.type !== "credit" || !(+c.payDay > 0) || +c.payDay !== dom) continue;
         seen[c.id] = (seen[c.id] || 0) + 1;
-        const amt = seen[c.id] === 1 ? Math.round(creditPendingGrossTs(tx, c.id, ym)) : Math.round(cardMonthSpendTs(tx, c.id, ym));
+        const P = d.slice(0, 7), nm = ymAddTs(ym, 1);
+        const amt = Math.round(seen[c.id] === 1 ? cardBillTs(tx, c, P, true)
+          : P === nm ? cardBillTs(tx, c, P, false)
+          : cardLumpSpendTs(tx, c.id, ym) + cardBillTs(tx, c, P, false));
         if (amt > 0) bal -= amt;
       }
       bal -= dayVar;

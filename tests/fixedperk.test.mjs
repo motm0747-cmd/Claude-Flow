@@ -2,7 +2,8 @@
 import { chromium, BASE } from './lib/env.mjs';
 const errs=[];
 const b=await chromium.launch();
-const p=await b.newPage({viewport:{width:430,height:900}});
+const p=await (await b.newContext({viewport:{width:430,height:900},timezoneId:'Asia/Seoul',serviceWorkers:'block'})).newPage();
+await p.clock.install({time:new Date('2026-12-09T10:00:00+09:00')});   // 결제일 25일 — 날짜에 따라 회차가 달라지지 않게
 p.on('pageerror',e=>errs.push('PAGEERROR: '+e.message));
 p.on('console',m=>{const t=m.text(); if(m.type()==='error'&&!/net::|ERR_/.test(t))errs.push('CONSOLE: '+t);});
 await p.goto(BASE + '/',{waitUntil:'domcontentloaded'});
@@ -66,12 +67,13 @@ r = await p.evaluate(() => {
 ok('결제일 전 고정비(넷플릭스 17,000·헬스장 60,000)도 카드값 추정에', r.ahead===77000, String(r.ahead));
 ok('  다음 회차 추정 = 사용액 − 청구할인 + 남은 고정비', r.est===r.spend-r.disc+77000 && r.disc===5000, `${r.spend}−${r.disc}+${r.ahead}=${r.est}`);
 r = await p.evaluate(() => {
-  const plan=cashflowPlan(70), evs=[];
-  plan.line.forEach(pt=>(pt.ev||[]).forEach(e=>{ if(e.t==='card')evs.push(e); }));
+  const plan=cashflowPlan(90), evs=[];
+  plan.line.forEach(pt=>(pt.ev||[]).forEach(e=>{ if(e.t==='card')evs.push({...e,d:pt.d}); }));
   return {evs, est:cardCycleEstimate(cardById('c1'),thisYM()), net:creditPendingNet(cardById('c1'))};
 });
-ok('  현금흐름: 첫 결제는 실제 미결제(할인 후)', r.evs.length>=1 && r.evs[0].v===r.net, JSON.stringify(r.evs[0]));
-ok('  현금흐름: 다음 결제는 할인·고정비 반영 추정', r.evs.length>1 && r.evs[1].v===r.est && r.evs[1].est, JSON.stringify(r.evs[1]));
+// 12월 사용분은 1/25 결제 — 할인 후 50,000 + 아직 안 나간 12월 고정비 77,000
+ok('  현금흐름: 1/25 결제 = 12월 사용분(할인 후) + 남은 고정비', r.evs.length>=1 && r.evs[0].d==='2027-01-25' && r.evs[0].v===50000+77000, JSON.stringify(r.evs[0]));
+ok('  현금흐름: 그다음 결제는 할인·고정비 반영 페이스', r.evs.length>1 && r.evs[1].v===r.est && r.evs[1].est, JSON.stringify(r.evs[1]));
 
 // ⑤ 고정비를 입력하는 동안 혜택 미리보기
 r = await p.evaluate(() => {

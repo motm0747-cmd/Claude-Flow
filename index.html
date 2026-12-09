@@ -898,7 +898,7 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
 
 <script>
 /* ═════════ 데이터 & 저장 ═════════ */
-const APP_BUILD='20261209-fixperk';
+const APP_BUILD='20261209-bill';
 const KEY='claudeflow_v1';
 const BROKEN_KEY='claudeflow_broken';   // 읽지 못한 원본을 옮겨 두는 곳(복구용)
 const store={
@@ -1370,6 +1370,57 @@ function installRemain(card){ // 아직 청구되지 않은 미래 할부 잔여
   return S.tx.filter(t=>t.type==='expense'&&t.payKind==='card'&&t.payId===card.id&&(t.months||1)>1)
     .reduce((s,t)=>{let r=0;for(let k=duePortions(t);k<(t.months||1);k++)r+=portionAmt(t,k);return s+r},0);
 }
+/* ── 결제 회차 ─────────────────────────────────────────────────────────
+ * 신용카드는 **그 달에 쓴 돈을 다음 달 결제일에** 낸다. 할부도 같다 — 12월에 산 6개월 할부의
+ * 1회차는 12월 사용분이라 1월 결제일에 나간다. ('결제 예정' 탭은 처음부터 이 규칙이었다.)
+ * 예전에는 홈·쓸 수 있는 돈·현금흐름·FRIDAY·결제 처리가 '지금까지 청구된 전부'(duePortions)를
+ * 이번 결제일에 빠질 돈으로 봐서, 이번 달 할부 1회차·이번 달 일시불이 이번 결제일로 당겨졌다.
+ * 결제 처리를 누르면 이번 달 사용분까지 낸 것으로 표시돼 다음 달엔 청구되지도 않았다.
+ *   회차 k 의 사용 월 = 승인 월 + k,  그 회차를 내는 달 = 사용 월 + 1
+ * creditPending(갚을 돈 — 순자산에서 빼는 부채)은 이번 달 사용분까지 전부가 맞으므로 그대로 둔다. */
+const ymAdd=(ym,k)=>{const[y,m]=ym.split('-').map(Number);const d=new Date(y,m-1+k,1);return`${d.getFullYear()}-${pad(d.getMonth()+1)}`};
+/* P월 결제일에 나가는 돈. first=true 면 그 전 달까지의 안 낸 회차 전부(밀린 것 포함)와
+   앱 쓰기 전 이용분, false 면 정확히 전달 사용분만 (앞날 회차를 하나씩 셀 때 겹치지 않게) */
+function cardBill(card,P,first){
+  const last=prevYM(P), byM={}; let gross=0;
+  S.tx.forEach(t=>{
+    if(t.type!=='expense'||t.payKind!=='card'||t.payId!==card.id)return;
+    const n=t.months||1, start=ymOf(t.date);
+    for(let k=t.paidPortions||0;k<n;k++){
+      const u=ymAdd(start,k);
+      if(u>last)break;
+      if(!first&&u!==last)continue;
+      const a=portionAmt(t,k); gross+=a; byM[u]=(byM[u]||0)+a;
+    }
+  });
+  let disc=0; Object.entries(byM).forEach(([m,a])=>{disc+=discOfAmount(card,m,a)});
+  if(first)gross+=openPending(card);
+  disc=Math.min(gross,disc);
+  return{gross,disc,net:gross-disc,byM};
+}
+/* 지금 결제 처리하면 내는 회차 — 가장 최근에 지난(또는 오늘인) 결제일의 청구분 */
+const settleYM=card=>domDate(card.payDay||1,thisYM())<=todayStr()?thisYM():prevYM(thisYM());
+/* 다음 결제일과 그날 나갈 돈 */
+function nextBillOf(card){
+  const d=nextPayDate(card);
+  return{date:d,...cardBill(card,ymOf(d),true)};
+}
+/* 이번 달 사용분 중 일시불(할부 아님) 합계 — 앞날 카드값을 '페이스'로 잡을 때 쓴다 */
+function cardLumpSpend(card,ym){
+  return monthTx(ym).filter(t=>t.type==='expense'&&t.payKind==='card'&&t.payId===card.id&&(t.months||1)<=1)
+    .reduce((s,t)=>s+t.amount,0);
+}
+/* 앞날 계산(쓸 수 있는 돈·현금흐름)에서 P월 결제일에 빠질 돈.
+ *   seen 1 (첫 결제일)  — 실제로 확정된 청구분 (+ 그게 다음 달이면 이번 달 남은 고정비)
+ *   다음 달 결제일      — 이번 달 사용분(할부는 그 회차만) + 이번 달 남은 카드 고정비
+ *   그 뒤               — 이번 달 일시불 페이스 + 그 달 할부 회차 */
+function cardPayOn(card,P,seen){
+  const cur=thisYM(), nm=nextYM(cur);
+  if(seen===1)return{v:cardBill(card,P,true).net+(P>cur?cardFixedAhead(card,cur):0),est:P>cur};
+  if(P===nm)return{v:cardBill(card,P,false).net+cardFixedAhead(card,cur),est:true};
+  return{v:cardCycleEstimate(card,cur)+cardBill(card,P,false).net,est:true};
+}
+
 /* 전월 실적 엔진 */
 function perfSpend(card,ym){ // 실적 인정액: 제외 카테고리·실적제외 표시 건 제외
   // 할부도 실적에는 대개 포함되므로 여기서는 거르지 않는다 (혜택만 제외 — instExcluded)
@@ -1499,9 +1550,9 @@ function cardFixedAhead(card,ym){
       &&!S.tx.some(t=>t.fixedId===f.id&&ymOf(t.date)===ym))
     .reduce((s,f)=>s+Math.max(0,(+f.amount||0)-fixedBillDisc(f,ym)),0);
 }
-/* 다음 회차 이후 카드값 추정 — 이번 달 사용액(청구할인 뺀 값) + 아직 안 나간 고정비 */
+/* 한 달 카드값 페이스 — 이번 달 일시불(청구할인 뺀 값) + 아직 안 나간 고정비. 할부 회차는 cardBill 이 따로 센다 */
 function cardCycleEstimate(card,ym){
-  return Math.max(0,cardMonthSpend(card.id,ym)-monthBillDisc(card,ym))+cardFixedAhead(card,ym);
+  return Math.max(0,cardLumpSpend(card,ym)-monthBillDisc(card,ym))+cardFixedAhead(card,ym);
 }
 function fixedPerkLine(f){
   const ps=fixedPerks(f); if(!ps.length)return'';
@@ -1686,8 +1737,8 @@ function safeSpend(){
       if(domIn(c.payDay,ym)!==dom)return;
       seen[c.id]=(seen[c.id]||0)+1;
       // 첫 결제일은 실제 미결제액, 그 뒤는 이번 달 사용 페이스로 추정
-      const amt=seen[c.id]===1?Math.round(creditPendingNet(c)):Math.round(cardCycleEstimate(c,thisYM()));
-      if(amt>0){minus+=amt; items.push({d,n:c.name||'카드',v:amt,t:'card',est:seen[c.id]>1})}
+      const cp=cardPayOn(c,ym,seen[c.id]), amt=Math.round(cp.v);
+      if(amt>0){minus+=amt; items.push({d,n:c.name||'카드',v:amt,t:'card',est:cp.est})}
     });
   }
   const buffer=Math.max(0,Math.round(+(S.settings||{}).buffer||0));
@@ -1963,8 +2014,8 @@ function renderHomeCards(){
   el.innerHTML=S.cards.map(c=>{
     const spend=cardMonthSpend(c.id,ym); total+=spend;
     const credit=c.type==='credit';
-    const pend=credit?creditPendingNet(c):0;
-    const nd=credit?nextPayDate(c):'', dd=credit?dayGap(todayStr(),nd):0;
+    const nb=credit?nextBillOf(c):null, pend=nb?nb.net:0;
+    const nd=nb?nb.date:'', dd=credit?dayGap(todayStr(),nd):0;
     const tiers=c.tiers||[];
     let perf='';
     if(tiers.length){
@@ -3583,12 +3634,13 @@ function renderCards(){
     let creditBox='';
     if(c.type==='credit'){
       const pend=creditPending(c), remain=installRemain(c);
-      const billCut=billedDiscount(c);
-      const net=Math.max(0,pend-billCut);
+      const nb=nextBillOf(c), billCut=nb.disc, net=nb.net;
+      const later=Math.max(0,creditPendingNet(c)-net);          // 이번 달 사용분 — 다음 결제일 몫
       creditBox=`<div class="divider"></div>
-        <div class="row"><div><div class="tiny">결제 예정 금액${remain>0?` · 할부 잔여 ${fmtK(remain)}원 별도`:''}</div>
+        <div class="row"><div><div class="tiny">${mdLabel(nb.date)} 결제 예정${remain>0?` · 할부 잔여 ${fmtK(remain)}원 별도`:''}</div>
         <div class="num" style="font-weight:800;font-size:1.05rem">${fmt(net)}</div>
-        ${billCut>0?`<div class="tiny">사용액 ${fmt(pend)} · <b class="pos">청구할인 −${fmt(billCut)}</b> 반영됨</div>`:''}
+        ${billCut>0?`<div class="tiny">청구액 ${fmt(nb.gross)} · <b class="pos">청구할인 −${fmt(billCut)}</b> 반영됨</div>`:''}
+        ${later>0?`<div class="tiny">그다음 결제로 넘어가는 이번 달 사용분 ${fmt(later)}</div>`:''}
         ${openPending(c)>0?`<div class="tiny">📌 앱 쓰기 전 이용분 ${fmt(openPending(c))} 포함</div>`:''}
         <div class="tiny">매월 ${c.payDay}일 · ${acc?esc(acc.name):'연결 계좌 없음'}에서 출금</div>
         ${(c.autoPre&&c.autoPre.on)?`<div class="tiny" style="margin-top:3px">⚡ 자동 선결제 — ${WEEKDAYS[+c.autoPre.weekday||0]}요일 · ${fmtK(c.autoPre.min||0)}원 이상일 때 · 다음 ${esc(mdLabel(nextPrepayDate(c)))}</div>`:''}</div>
@@ -3630,20 +3682,11 @@ function renderPerfBanner(){
 let cardDraft=null;
 const parseTiers=s=>String(s||'').split(',').map(x=>Math.round(+x.replace(/[^0-9]/g,''))||0).filter(x=>x>0).sort((a,b)=>a-b);
 function settleCard(id){
-  const c=cardById(id), pend=creditPending(c);
-  if(pend<=0)return;
-  // 이번 정산에 포함되는 금액(월별)에 비례한 할인만 계산 → 이중계상 방지
-  let disc=0; const _byM={};
-  S.tx.forEach(t=>{
-    if(t.type!=='expense'||t.payKind!=='card'||t.payId!==c.id)return;
-    const np=duePortions(t), op=t.paidPortions||0;
-    if(np<=op)return;
-    let amt=0; for(let k=op;k<np;k++)amt+=portionAmt(t,k);
-    _byM[ymOf(t.date)]=(_byM[ymOf(t.date)]||0)+amt;
-  });
-  Object.entries(_byM).forEach(([m,amt])=>{disc+=discOfAmount(c,m,amt)});
-  disc=Math.min(pend,disc);
-  const net=pend-disc;
+  const c=cardById(id);
+  // 가장 최근 결제일의 청구분만 — 이번 달 사용분(할부 이번 회차 포함)은 다음 결제일 몫이다
+  const P=settleYM(c), bill=cardBill(c,P,true);
+  const pend=bill.gross, disc=bill.disc, net=bill.net;
+  if(pend<=0)return toast(`${mdLabel(domDate(c.payDay||1,P))} 결제일에 낼 금액이 없어요 — 이번 달 사용분은 다음 결제일에 빠져요`);
   const a=accById(c.accountId);
   const msg=`${c.name} 결제 처리할까요?\n\n청구액 ${fmt(pend)}`
     +(disc>0?`\n청구할인 −${fmt(disc)}\n실제 출금 ${fmt(net)}`:'')
@@ -3655,9 +3698,11 @@ function settleCard(id){
     S.tx.push({id:uid(),type:'discount',date:todayStr(),amount:disc,cat:'청구할인',
       memo:`${c.name} 청구할인`,payKind:'card',payId:c.id,cardId:c.id,fxAt:fxRate(),defended:true});
   }
+  const last=prevYM(P);
   S.tx.forEach(t=>{
     if(t.type!=='expense'||t.payKind!=='card'||t.payId!==c.id)return;
-    t.paidPortions=duePortions(t);
+    const n=t.months||1, billed=Math.max(0,Math.min(n,monthDiff(ymOf(t.date),last)+1));
+    if(billed>(t.paidPortions||0))t.paidPortions=billed;
   });
   if(c.open)c.open.pending=0;   // 앱 쓰기 전부터 있던 카드값도 이번에 함께 빠졌다
   c.lastSettled=todayStr();
@@ -4646,8 +4691,8 @@ function fridayFindings(){
     `${mdLabel(p.date)} 입금일 · 예상 ${fmtK(p.f.amount)}원 — 실제 금액을 알려주세요`,'금액 입력',`openVaryModal('${p.f.id}','${p.ym}')`));
   // ② 카드 결제가 코앞이다 (3일 이내)
   S.cards.filter(c=>c.type==='credit').forEach(c=>{
-    const pend=creditPendingNet(c); if(pend<=0)return;
-    const nd=nextPayDate(c), dd=dayGap(today,nd); if(dd>3)return;
+    const nb=nextBillOf(c), pend=nb.net; if(pend<=0)return;
+    const nd=nb.date, dd=dayGap(today,nd); if(dd>3)return;
     const a=accById(c.accountId), short=a&&accKRW(a)<pend;
     add(short?92:70,'💳',`${esc(c.name)} 결제 ${dd===0?'오늘':`D-${dd}`}`,
       `${fmt(pend)}이 ${a?esc(a.name)+'에서':''} 빠져요${short?` — 잔액이 ${fmtK(pend-accKRW(a))}원 모자라요`:''}`,
@@ -5083,8 +5128,8 @@ function cashflowPlan(days){
         if(domIn(c.payDay,dym)!==dom)return;
         seen[c.id]=(seen[c.id]||0)+1;
         // 첫 결제일은 실제 미결제액, 그 다음부터는 이번 달 사용 페이스로 추정
-        const amt=seen[c.id]===1?Math.round(creditPendingNet(c)):Math.round(cardCycleEstimate(c,ym));
-        if(amt>0){bal-=amt;ev.push({t:'card',n:c.name,v:amt,est:seen[c.id]>1})}
+        const cp=cardPayOn(c,dym,seen[c.id]), amt=Math.round(cp.v);
+        if(amt>0){bal-=amt;ev.push({t:'card',n:c.name,v:amt,est:cp.est})}
       });
       bal-=dayVar;
     }

@@ -23,7 +23,9 @@ await p.evaluate(() => {
   ];
   S.fixed=[]; S.budgets={}; S.settings.buffer=0; S.reports={}; S.friday=null;
   S.settings.gemini='';
-  S.tx=[{id:'t1',type:'expense',date:t,amount:420000,cat:'쇼핑',memo:'옷',payKind:'card',payId:'c1',months:1,paidPortions:0},
+  // 지난달 사용분 40만 — 2일 뒤 결제일에 생활비통장(30만)에서 빠진다 → 잔액 부족
+  S.tx=[{id:'t0',type:'expense',date:prevYM(thisYM())+'-15',amount:400000,cat:'쇼핑',memo:'지난달',payKind:'card',payId:'c1',months:1,paidPortions:0},
+        {id:'t1',type:'expense',date:t,amount:420000,cat:'쇼핑',memo:'옷',payKind:'card',payId:'c1',months:1,paidPortions:0},
         {id:'t2',type:'expense',date:t,amount:12000,cat:'식비',memo:'점심',payKind:'card',payId:'c2'}];
   _discInvalidate(); save(); switchView('home'); renderHome();
 });
