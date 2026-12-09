@@ -124,7 +124,7 @@ ok('발급 첫 달 면제 → 서버도 혜택 열린 것으로 봄(u7)',
 
 ok('스트릭 임박 신호(u1)', items('u1').some((i) => i.kind === 'streak' && /한 번만 더/.test(i.detail)), JSON.stringify(items('u1').map((i) => i.kind)));
 ok('현금흐름 위험 신호(u2)', items('u2').some((i) => i.kind === 'flowrisk'), JSON.stringify(items('u2').map((i) => i.kind)));
-ok('투자 기간 만료 D-5 신호(u3)', items('u3').some((i) => i.kind === 'invperiod' && /D-5/.test(i.title)), JSON.stringify(items('u3').map((i) => i.title)));
+ok('투자 기간 만료 알림은 더 보내지 않는다 (투자 분석 기능 정리)(u3)', !items('u3').some((i) => i.kind === 'invperiod'), JSON.stringify(items('u3').map((i) => i.title)));
 ok('기존 예산 신호 회귀 없음(u4)', items('u4').some((i) => i.kind === 'budget'), JSON.stringify(items('u4').map((i) => i.kind)));
 ok('D-8은 7일 밖이라 안 떠야 함(u5)', !items('u5').some((i) => i.kind === 'invperiod'), JSON.stringify(items('u5').map((i) => i.title)));
 ok('실적 미달로 잠긴 혜택은 스트릭도 안 떠야 함(u6)', !items('u6').some((i) => i.kind === 'streak'), JSON.stringify(items('u6').map((i) => i.kind)));

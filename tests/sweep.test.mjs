@@ -40,19 +40,16 @@ async function run(label, seedFn, opts = {}) {
       });
     };
     const tryDo = (where, fn) => { try { fn(); scan(where); } catch (e) { found.push(where + ' THROW ' + (e && e.message) + ' @ ' + String(e && e.stack || '').split('\n').slice(1, 3).join(' | ')); } };
-    const views = { home: [null], cal: ['list', 'cat'], assets: [null], cards: ['manage', 'bill', 'detail'], report: ['sum', 'fore', 'style'] };
+    const views = { home: [null], cal: ['list', 'cat'], assets: [null], cards: ['manage', 'bill', 'detail'], report: [null] };
     for (const [v, subs] of Object.entries(views)) for (const s of subs) {
       tryDo(`view ${v}/${s}`, () => {
         closeModal(); switchView(v);
         if (s && v === 'cal') setTxView(s);
         if (s && v === 'cards') setCardView(s);
-        if (s && v === 'report') setRepView(s);
       });
     }
     // 접힌 것 펼치기
-    tryDo('home more', () => { closeModal(); switchView('home'); if (!S.settings.homeMore) toggleHomeMore(); });
     tryDo('fold pick', () => { switchView('cards'); setCardView('manage'); if (!foldOpen('pick')) toggleFold('pick'); });
-    tryDo('fold alloc', () => { switchView('assets'); if (!foldOpen('alloc')) toggleFold('alloc'); });
     const acc = S.accounts, card = S.cards, tx = S.tx;
     const modals = [
       ['tx new', () => openTxModal()],
@@ -62,18 +59,17 @@ async function run(label, seedFn, opts = {}) {
       ...card.map((c) => [`card ${c.name}`, () => openCardModal(c.id)]),
       ['card new', () => openCardModal()],
       ...card.filter((c) => c.type === 'credit').map((c) => [`prepay ${c.name}`, () => openPrepayModal(c.id)]),
-      ...acc.filter((a) => a.type === 'invest').flatMap((a) => [[`invlog ${a.name}`, () => openInvLogModal(a.id)], [`tradecost ${a.name}`, () => openTradeCostModal(a.id)]]),
       ...S.fixed.map((f) => [`fixed ${f.name}`, () => openFixedModal(f.id)]),
       ['fixed new exp', () => openFixedModal(null, 'expense')], ['fixed new inc', () => openFixedModal(null, 'income')],
       ...(S.goals || []).map((g) => [`goal ${g.name}`, () => openGoalModal(g.id)]), ['goal new', () => openGoalModal()],
       ...(S.debts || []).map((d) => [`debt ${d.name}`, () => openDebtModal(d.id)]), ['debt new', () => openDebtModal()],
-      ['afterCard', () => openAfterCard()], ['allocExec', () => openAllocExecModal()], ['alloc', () => openAllocModal()],
+      ['afterCard', () => openAfterCard()],
       ['ask', () => openAskModal()], ['budget', () => openBudgetModal()], ['buy', () => openBuyModal()],
       ['cardPick', () => openCardPickModal()], ['cat exp', () => openCatModal('exp')], ['cat inc', () => openCatModal('inc')],
-      ['dcaTarget', () => openDcaTargetModal()], ['fixCheck', () => openFixCheckModal()], ['flowAI', () => openFlowAI()],
+      ['fixCheck', () => openFixCheckModal()], ['flowAI', () => openFlowAI()],
       ['fxFail', () => openFxFailModal('시간 초과')], ['fx', () => openFxModal()], ['perkPreset', () => openPerkPreset()],
       ['recon', () => openReconModal()], ['reset', () => openResetModal()], ['safe', () => openSafeModal()],
-      ['settings', () => { openSettings(); toggleStAdv(); }], ['wish', () => openWishModal()], ['wizard', () => openWizard()],
+      ['settings', () => { openSettings(); toggleStAdv(); }], ['wizard', () => openWizard()],
       ...[1, 2, 3].map((n) => [`wizard step ${n}`, () => wizGo(n)]),
     ];
     for (const [name, fn] of modals) tryDo('modal ' + name, () => { closeModal(); fn(); });
@@ -81,10 +77,12 @@ async function run(label, seedFn, opts = {}) {
     tryDo('buy 150만', () => { closeModal(); openBuyModal(); $('buy-amt').value = '1,500,000'; $('buy-months').value = '3'; renderBuyResult(); });
     tryDo('cardPick 3만', () => { closeModal(); openCardPickModal(); const e = $('cp-amt'); if (e) { e.value = '30000'; cpRun(); } });
     tryDo('tx 메모 입력', () => { closeModal(); openTxModal(); $('tx-memo').value = '스타벅스'; onMemoInput(); txToggleCat(); txToggleMore(); });
+    tryDo('friday 한 줄', () => { closeModal(); switchView('home'); $('fr-input').value = '어제 스타벅스 5,600원 하나 MOVING'; fridaySay(); });
+    tryDo('friday 여러 줄', () => { closeModal(); switchView('home'); $('fr-input').value = '점심 김밥 8000\n택시 1만2천 현금\n월급 360만'; fridaySay(); });
     tryDo('search', () => { closeModal(); switchView('cal'); $('sq').value = '식'; onSearch(); });
     tryDo('search clear', () => { clearSearch(); });
     for (let i = -3; i <= 2; i++) tryDo(`calMove ${i}`, () => { closeModal(); switchView('cal'); calMove(i < 0 ? -1 : 1); });
-    tryDo('report months', () => { switchView('report'); setRepView('sum'); monthsWithData().slice(0, 4).forEach((m) => selectRepMonth(m)); });
+    tryDo('report months', () => { switchView('report'); monthsWithData().slice(0, 4).forEach((m) => selectRepMonth(m)); });
     return found;
   }, BAD.source);
   await ctx.close();

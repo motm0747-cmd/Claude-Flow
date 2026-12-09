@@ -45,7 +45,7 @@ ok('소비 예측 사라짐', !r.fc);
 ok('  빈 자리(div)도 안 남음', r.ids.length === 0, r.ids.join(','));
 ok('  함수도 안 남음', r.fns.length === 0, r.fns.join(','));
 
-r = await p.evaluate(() => { switchView('report'); setRepView('fore'); return document.body.innerText; });
+r = await p.evaluate(() => { switchView('report'); return document.body.innerText; });
 ok('What-if 사라짐', !/What-if|지를까 말까/.test(r));
 
 // 지운 카드가 쓰던 계산은 다른 화면이 여전히 쓴다 — 같이 지우면 안 된다
@@ -56,7 +56,7 @@ r = await p.evaluate(() => ({
 }));
 ok('리포트가 쓰는 소비 예상치는 살아 있음', r.fm);
 ok('과소비 경고가 쓰는 계산도 살아 있음', r.os);
-ok('시뮬레이터가 쓰는 저축 여력도 살아 있음', r.rms);
+ok('목표 역산이 쓰는 저축 여력도 살아 있음', r.rms);
 
 /* ══════ ② 자산 탭 ══════ */
 r = await p.evaluate(() => {
@@ -111,24 +111,15 @@ r = await p.evaluate(() => {
 });
 ok('투자 자산이 없으면 투자 묶음은 접혀 있음', r.open === false);
 
-/* ══════ ③ 리포트 탭 ══════ */
+/* ══════ ③ 리포트 탭 — 세그먼트 없이 한 화면 ══════
+   예측(시뮬레이터)·성향(수입원·소비 성향)을 걷어내면서 남은 것이 한 화면에 들어온다. */
 r = await p.evaluate(() => {
-  switchView('report'); setRepView('sum');
-  const vis = k => { const e = $('repview-' + k); return e && e.style.display !== 'none'; };
-  return { n: document.querySelectorAll('#rep-viewseg button').length,
-    sum: vis('sum'), fore: vis('fore'), style: vis('style'), t: $('view-report').innerText };
+  switchView('report');
+  return { n: document.querySelectorAll('#rep-viewseg button').length, t: $('view-report').innerText };
 });
-ok('리포트 세그먼트 3개', r.n === 3);
-ok('  요약만 보임', r.sum && !r.fore && !r.style);
-ok('  요약에는 현금흐름·월별 리포트', /현금흐름|월별 리포트/.test(r.t), r.t.slice(0, 40));
-ok('  예측·성향 내용은 안 섞임', !/시뮬레이터|소비 성향/.test(r.t));
-
-r = await p.evaluate(() => { setRepView('fore'); return { t: $('view-report').innerText, saved: S.settings.repView }; });
-ok('예측 탭 — 순자산 흐름·시뮬레이터', /순자산 흐름/.test(r.t) && /시뮬레이터/.test(r.t), r.t.slice(0, 40));
-ok('  선택이 저장됨', r.saved === 'fore');
-
-r = await p.evaluate(() => { setRepView('style'); return $('view-report').innerText; });
-ok('성향 탭 — 수입원·소비 성향', /수입원/.test(r) && /소비 성향/.test(r), r.slice(0, 40));
+ok('리포트에 세그먼트가 없다', r.n === 0, String(r.n));
+ok('  현금흐름·순자산 흐름·월별 리포트가 한 화면에', /현금흐름/.test(r.t) && /순자산 흐름/.test(r.t) && /월별 리포트/.test(r.t), r.t.slice(0, 60));
+ok('  시뮬레이터·소비 성향은 없다', !/시뮬레이터|소비 성향|수입원 분석/.test(r.t));
 
 /* ══════ ④ 내역 탭 ══════ */
 r = await p.evaluate(() => {

@@ -154,29 +154,6 @@ const byMonth = () => {
   await ctx.close();
 }
 
-/* ══════ ⑦ 점수도 건너뛴 달까지 남긴다 ══════ */
-{
-  const { ctx, p } = await at('2026-11-20T10:00:00+09:00');
-  const r = await p.evaluate(() => {
-    S.accounts = [{ id: 'chk', type: 'checking', name: '주거래', balance: 3000000, cur: 'KRW' }];
-    S.cards = []; S.fixed = []; S.budgets = {}; S.scores = {}; S.autoLog = {};
-    S.settings.setupAt = '2026-08-01';
-    S.tx = [];
-    ['2026-09', '2026-10'].forEach((m) => {
-      for (let i = 0; i < 12; i++) S.tx.push({ id: m + i, type: 'expense', date: `${m}-1${i % 9}`,
-        amount: 9000, cat: '식비', memo: '점심', payKind: 'cash' });
-      S.tx.push({ id: m + 'inc', type: 'income', date: `${m}-25`, amount: 2800000, cat: '급여', payKind: 'account', payId: 'chk' });
-    });
-    _discInvalidate(); save();
-    recordScore();
-    return Object.keys(S.scores).sort();
-  });
-  ok('건너뛴 달의 점수도 남는다', r.includes('2026-09') && r.includes('2026-10'), r.join(',') || '없음');
-  ok('  이번 달은 아직 안 끝났으니 안 남긴다', !r.includes('2026-11'), r.join(','));
-  await ctx.close();
-}
-
-
 /* ══════ ⑧ 새로 등록한 항목은 등록하기 전으로 소급하지 않는다 ══════
    '밀린 달 메우기' 는 앱을 처음 쓴 달까지만 막고 있었다. 그래서 석 달째 쓰던 사람이
    오늘 월세를 고정비로 **처음 등록하면**, 다음에 앱을 열 때 지난 석 달 치 월세가

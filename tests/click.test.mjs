@@ -97,12 +97,12 @@ for (const dev of [
   await p.waitForTimeout(150);
   ok('  ✕ 버튼으로 닫힘', await p.evaluate(() => !document.getElementById('modal').classList.contains('open')));
 
-  // ⑦ '더 보기' 접기/펼치기 클릭
-  const before = await p.evaluate(() => document.getElementById('home-more').style.display);
-  await p.click('#more-label');
-  await p.waitForTimeout(150);
-  const opened = await p.evaluate(() => document.getElementById('home-more').style.display);
-  ok('더 보기 클릭으로 펼쳐짐', before==='none' && opened!=='none', `${before} → ${opened}`);
+  // ⑦ 홈의 통장 줄을 누르면 그 통장 편집이 열린다
+  await p.click('#home-accounts .h-row');
+  await p.waitForTimeout(250);
+  ok('통장 줄 클릭 → 통장 편집', await p.evaluate(() =>
+     document.getElementById('modal').classList.contains('open') && /잔액/.test(document.getElementById('sheet').textContent)));
+  await p.click('.sheet .x'); await p.waitForTimeout(150);
 
   // ⑧ 설정 버튼 → 설정 모달
   await p.click('button[onclick*="openSettings"]');

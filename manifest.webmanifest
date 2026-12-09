@@ -1,13 +1,13 @@
 {
-  "name": "Claude Flow Pro",
-  "short_name": "Flow Pro",
-  "description": "가계부·자산관리 — 계좌·카드·투자·리포트를 한 곳에서.",
+  "name": "FRIDAY Flow",
+  "short_name": "FRIDAY",
+  "description": "FRIDAY 가 함께 관리하는 가계부 — 통장·카드·지출을 한눈에.",
   "start_url": "./",
   "scope": "./",
   "id": "./",
   "display": "standalone",
-  "background_color": "rgb(250,249,245)",
-  "theme_color": "rgb(250,249,245)",
+  "background_color": "rgb(244,247,251)",
+  "theme_color": "rgb(244,247,251)",
   "orientation": "portrait",
   "lang": "ko",
   "icons": [

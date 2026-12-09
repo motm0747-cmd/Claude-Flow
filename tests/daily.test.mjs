@@ -143,7 +143,7 @@ const seed = (txN = 0) => p.evaluate((n) => {
   try {
     await p.fill('#wz-new-name', '하나 나라사랑', { timeout: 2000 });
     await p.fill('#wz-new-bal', '310,000', { timeout: 2000 });
-    await p.click('button:has-text("통장 추가")', { timeout: 2000 });
+    await p.click('#sheet button:has-text("통장 추가")', { timeout: 2000 });   // 홈 빈칸에도 같은 버튼이 있다
   } catch (e) {}
   await p.waitForTimeout(250);
   const made = await p.evaluate(() => ({ n: S.accounts.length,
@@ -154,55 +154,6 @@ const seed = (txN = 0) => p.evaluate((n) => {
   ok('  바로 목록에 나타난다', made.field);
   ok("  '쓸 수 있는 돈'이 계산되기 시작한다", made.safe);
   await p.evaluate(() => closeModal());
-}
-
-/* ══════ ③ 기록이 모자라면 점수를 지어내지 않는다 ══════ */
-{
-  await seed(0);
-  const zero = await ev(() => ({
-    total: healthScore(thisYM()).total,
-    ok: typeof scoreReady === 'function' ? scoreReady().ok : true,
-    chip: document.getElementById('h-score-chip').innerText.replace(/\s+/g, ' ').trim(),
-    ring: ((document.querySelector('#h-score-chip .score-ring text') || {}).textContent || '').trim(),
-    full: document.getElementById('h-score-chip').textContent.replace(/\s+/g, ' ').trim() }));
-  ok('데이터 0건이면 점수를 보여주지 않는다', !zero.ok, `내부 계산은 ${zero.total}점 · 화면 "${zero.chip}"`);
-  ok('  링 안에 점수가 찍히지 않는다', !/\d/.test(zero.ring || ''), `"${zero.ring}"`);
-  ok('  대신 무엇이 더 필요한지 말한다', /준비 중/.test(zero.full || '') && /0\/10/.test(zero.full || ''), zero.full);
-  ok('  "양호해요" 라고 하지 않는다', !/양호|훌륭/.test(zero.full || ''), zero.full);
-
-  await seed(9);
-  const nine = await ev(() => ({ ok: typeof scoreReady === 'function' ? scoreReady().ok : true,
-    full: document.getElementById('h-score-chip').textContent.replace(/\s+/g, ' ').trim() }));
-  ok('9건까지도 아직 아니다', !nine.ok && /9\/10/.test(nine.full || ''), nine.full);
-
-  await seed(12);
-  await p.evaluate(() => { S.fixed = [{ id: 'f1', kind: 'income', name: '급여', amount: 2800000, day: 25,
-    cat: '급여', payKind: 'account', payId: 'chk', active: true }];
-    S.tx.push({ id: 'inc1', type: 'income', date: todayStr(), amount: 2800000, cat: '급여', payKind: 'account', payId: 'chk' });
-    _discInvalidate(); save(); renderAll(); });
-  const many = await ev(() => ({ ok: typeof scoreReady === 'function' ? scoreReady().ok : false,
-    ready: healthScore(thisYM()).ready,
-    chip: document.getElementById('h-score-chip').innerText.replace(/\s+/g, ' ').trim() }));
-  ok('기록이 쌓이면 점수를 보여준다', many.ok, `${many.ready}개 항목 준비 · ${many.chip}`);
-  // 좁은 화면에서는 칩의 설명이 접히고 링만 남는다(원래 설계) — 그때는 링 안에 점수가 보여야 한다
-  ok('  링 안에 점수가 보인다', /^\d+$/.test(many.chip), many.chip);
-  ok('  더 이상 준비 중이 아니다', !/준비|\//.test(many.chip), many.chip);
-}
-
-/* ══════ ③-b 지어낸 점수를 AI 나 기록에 남기지 않는다 ══════ */
-{
-  await seed(2);
-  const r = await ev(() => {
-    const pm = prevYM(thisYM());
-    S.tx.push({ id: 'p1', type: 'expense', date: pm + '-05', amount: 9000, cat: '식비', payKind: 'cash' });
-    S.scores = {}; _discInvalidate(); save();
-    recordScore();
-    return { kept: Object.keys(S.scores).length, hist: scoreHistory(6).filter((x) => x.has).length,
-      ctx: /건강점수/.test(JSON.stringify(aiCtx ? aiCtx() : '')) };
-  });
-  ok('기록이 적은 달은 점수 이력에 남기지 않는다', r.kept === 0, r._err || `${r.kept}개`);
-  ok('  추이 그래프에도 찍지 않는다', r.hist === 0, r._err || `${r.hist}개월`);
-  ok('  AI 에게도 넘기지 않는다', r.ctx === false, r._err || String(r.ctx));
 }
 
 /* ══════ ③-c 월초 며칠치로 월말을 단정하지 않는다 ══════ */

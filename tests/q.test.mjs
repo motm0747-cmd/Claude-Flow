@@ -93,44 +93,6 @@ r = await p.evaluate(() => {
 });
 ok('달을 넘긴 연속도 인정', r.boostN===1&&r.n===1, `이번달 ${r.n}건 중 ${r.boostN}건 2배`);
 
-// ══ ③ 투자 실질 수익률 ══
-r = await p.evaluate(() => {
-  S.accounts.push({id:'o1',type:'invest',name:'미국주식',balance:8000,cur:'USD',invKind:'overseas',
-    fees:{buy:0.07,sell:0.09,etc:0,min:0,from:'',to:''},fxPref:{spread:1.0,pref:95,from:'',to:''}});
-  S.invLogs=[{id:'l1',accountId:'o1',date:todayStr(),amount:7000,cur:'USD',fxAt:1380}];
-  _discInvalidate(); save();
-  const perf=invPerf(accById('o1'));
-  switchView('assets');
-  return {perf, html:$('invperf-card').textContent};
-});
-// 납입 7000×1380 = 9,660,000 / 현재 8000×1380 = 11,040,000 → 명목 +1,380,000
-// 환전비용 9,660,000×1%×(1−0.95)=4,830 / 매수 9,660,000×0.07%=6,762
-ok('명목 손익', r.perf.nominal===1380000, `${r.perf.nominal}원`);
-ok('  환전 비용 추정', r.perf.fxCost===4830, `${r.perf.fxCost}원`);
-ok('  매수 수수료 추정', r.perf.feeCost===6762, `${r.perf.feeCost}원`);
-ok('  실질 = 명목 − 비용', r.perf.real===1380000-4830-6762, `${r.perf.real}원`);
-ok('  화면에 명목·실질 표시', r.html.includes('명목 손익')&&r.html.includes('실질 손익'));
-ok('  비용 내역 표시', r.html.includes('환전')&&r.html.includes('수수료'));
-
-// ══ ⑤ 환율 타이밍 ══
-r = await p.evaluate(() => {
-  const t=todayStr();
-  S.settings.fx.hist={};
-  for(let i=120;i>=1;i--) fxRecord(1300+((i*7)%160), addDays(t,-i));
-  S.settings.fx.usdkrw=1310; fxRecord(1310); save();
-  const st=fxStats(6);
-  return {st, verdict:fxVerdict(st), spark:fxSpark(st).length>50};
-});
-ok('환율 기록 축적', r.st.enough&&r.st.n>100, `${r.st.n}일`);
-ok('  현재값 위치(퍼센타일)', r.st.pct<=20, `하위 ${r.st.pct}%`);
-ok('  낮은 편 판정', r.verdict.txt.includes('낮은 편'), r.verdict.txt.replace(/<[^>]*>/g,''));
-ok('  스파크라인 생성', r.spark);
-
-r = await p.evaluate(() => { S.settings.fx.usdkrw=1450; save(); const st=fxStats(6); return fxVerdict(st).txt; });
-ok('  높은 편 판정', r.includes('높은 편'), r.replace(/<[^>]*>/g,''));
-r = await p.evaluate(() => { S.settings.fx.hist={}; save(); return fxVerdict(fxStats(6)).txt; });
-ok('  데이터 적으면 판단 보류', r.includes('모으는 중'), r);
-
 // ══ 화면 ══
 r = await p.evaluate(() => {
   const t=todayStr();
@@ -138,11 +100,9 @@ r = await p.evaluate(() => {
   [addDays(t,-2),addDays(t,-1)].forEach(d=>S.tx.push({id:uid(),type:'expense',date:d,amount:10000,
     cat:'식비',memo:'백반',payKind:'card',payId:'c1',fxAt:1380,months:1,paidPortions:0}));
   _discInvalidate(); save();
-  switchView('cards'); const cards=$('streak-card').textContent;
   switchView('home');  const home=$('streak-slot').textContent;
-  return {cards,home};
+  return {home};
 });
-ok('카드 화면 스트릭 카드', r.cards.includes('연속 이용 조건')&&r.cards.includes('오늘 1건이면 달성'), '');
 ok('홈 배너', r.home.includes('오늘 한 건만')&&r.home.includes('3일 연속 달성'), '');
 
 r = await p.evaluate(() => {

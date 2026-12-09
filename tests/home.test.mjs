@@ -87,12 +87,12 @@ r = await p.evaluate(() => {
   S.fixed=[{id:'f1',kind:'income',name:'급여',amount:3000000,day:D(10),cat:'급여',payKind:'account',payId:'chk',active:true}];
   _discInvalidate(); save(); switchView('home'); renderHome();
   return {label:$('h-lead-label').textContent, lead:$('h-lead').textContent,
-          sub:$('h-lead-sub').textContent, c1:$('h-c1-k').textContent,
+          sub:$('h-lead-sub').textContent, acc:$('home-accounts').innerText,
           btn:$('h-lead-btn').style.display};
 });
 ok('히어로 대표 숫자 = 쓸 수 있는 돈', /쓸 수 있는 돈/.test(r.label) && r.lead==='2,000,000원', `${r.label} / ${r.lead}`);
 ok('  남은 일수·하루 권장 표시', /10일 남음/.test(r.sub) && /하루/.test(r.sub), r.sub);
-ok('  순자산은 보조 칸으로', r.c1==='순자산', r.c1);
+ok('  통장별 잔액이 홈에', /주거래/.test(r.acc) && /2,000,000/.test(r.acc), r.acc);
 ok('  계산 근거 버튼 노출', r.btn!=='none');
 
 // 입출금 계좌가 없으면 순자산으로 물러선다
@@ -100,11 +100,11 @@ r = await p.evaluate(() => {
   S.accounts=[{id:'d1',type:'deposit',name:'예금',balance:5000000,cur:'KRW'}];
   _discInvalidate(); save(); renderHome();
   return {label:$('h-lead-label').textContent, lead:$('h-lead').textContent,
-          sub:$('h-lead-sub').innerHTML, c1:$('h-c1-k').textContent, btn:$('h-lead-btns').style.display};
+          sub:$('h-lead-sub').innerHTML, acc:$('home-accounts').innerText, btn:$('h-lead-btns').style.display};
 });
 ok('계좌 없으면 순자산으로 대체', r.label==='순자산' && r.lead==='5,000,000원', `${r.label} / ${r.lead}`);
 ok('  이유를 알려줌', /입출금 계좌를 등록하면/.test(r.sub));
-ok('  보조 칸은 수지로 전환', r.c1==='이번 달 수지', r.c1);
+ok('  예금도 통장 목록에', /예금/.test(r.acc) && /5,000,000/.test(r.acc), r.acc);
 ok('  계산 근거·구매 검토 버튼 모두 숨김', r.btn==='none');
 
 // 해야 할 일 개수 배지
@@ -135,17 +135,14 @@ r = await p.evaluate(() => {
 ok('할 일 없으면 배지 없음', r.count==='', r.count);
 ok('  "급한 일 없어요" 안내', /급한 일은 없어요/.test(r.empty));
 
-// 더 보기 접기/펼치기 + 상태 저장
+// 지금 내 상태 — 통장·카드·이번 달 지출 섹션이 접힘 없이 바로 보인다
 r = await p.evaluate(() => {
-  const before=$('home-more').style.display;
-  toggleHomeMore();
-  const after=$('home-more').style.display, saved=S.settings.homeMore, label=$('more-label').textContent;
-  toggleHomeMore();
-  return {before,after,saved,label,back:$('home-more').style.display};
+  const vis=id=>{const e=$(id); return !!e && e.offsetParent!==null;};
+  return {acc:vis('home-accounts'), cards:vis('home-cards'), month:vis('home-month'),
+          more:!!document.getElementById('home-more')};
 });
-ok('더 보기 기본은 접힘', r.before==='none', r.before);
-ok('  펼치면 보이고 상태가 저장됨', r.after!=='none' && r.saved===true && r.label==='접기');
-ok('  다시 누르면 접힘', r.back==='none');
+ok('통장·카드·이번 달 지출 섹션이 바로 보임', r.acc && r.cards && r.month, JSON.stringify(r));
+ok('  "더 보기" 접기는 없어짐', !r.more);
 
 // 계산 근거 모달
 r = await p.evaluate(() => {

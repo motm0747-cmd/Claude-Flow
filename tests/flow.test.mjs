@@ -46,7 +46,7 @@ ok('고정수입 인식', r.incFixed===2800000 && r.incF.length===1, `${r.incFix
 ok('고정비 인식 (카드결제분 포함)', r.expFixed===563500 && r.expF.length===2, `${r.expFixed}원`);
 ok('  카드로 내는 고정비 표시', r.expF.some(f=>f.byCard==='하나카드'));
 ok('적금·청약 합계', r.forcedTotal===800000, `${r.forcedTotal}원`);
-ok('투자 납입 페이스', r.dca===300000, `${r.dca}원`);
+ok('예전 투자 납입 기록이 매달 빠지는 돈으로 남지 않음', r.dca===0, `${r.dca}원`);
 ok('변동지출 = 평균지출 − 고정비', r.variable>0 && r.variable === Math.max(0,Math.round(r.trend.slice(0,-1).length?0:0)+r.variable), `${r.variable}원`);
 ok('남는 돈 = 수입 − (고정+저축+투자+변동)',
    r.net === r.inflow-(r.expFixed+r.forcedTotal+r.dca+r.variable), `${r.net}원`);

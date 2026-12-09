@@ -1,5 +1,5 @@
 // ══════════════════════════════════════════════════════════════════════
-// Claude Flow Pro — 서버 자동화 + 웹 푸시 (Supabase Edge Function)
+// FRIDAY Flow — 서버 자동화 + 웹 푸시 (Supabase Edge Function)
 //
 // 매일 스케줄로 실행: 각 사용자의 flow_state 를 훑어 리마인더를 계산해
 // daily_digest 에 저장하고, '결제 임박/미기록' 같은 실행형 리마인더가 있으면
@@ -153,15 +153,6 @@ function recentAvgTs(tx: any[], today: string): { inc: number; exp: number } {
   }
   return n ? { inc: Math.round(inc / n), exp: Math.round(exp / n) } : { inc: 0, exp: 0 };
 }
-function recentInvestPaceTs(invLogs: any[]): number {
-  const byM: Record<string, number> = {};
-  for (const l of (invLogs || [])) {
-    const ym = String(l?.date || "").slice(0, 7); if (!ym) continue;
-    byM[ym] = (byM[ym] || 0) + toKrwTs(+l.amount || 0, l.cur, l.fxAt);
-  }
-  const ms = Object.keys(byM).sort().slice(-3);
-  return ms.length ? Math.round(ms.reduce((s, m) => s + byM[m], 0) / ms.length) : 0;
-}
 function monthDiffTs(a: string, b: string): number {
   const [y1, m1] = a.split("-").map(Number), [y2, m2] = b.split("-").map(Number);
   return (y2 - y1) * 12 + (m2 - m1);
@@ -194,7 +185,6 @@ function cashflowRiskItem(data: any, today: string, ym: string): Item | null {
   const accounts: any[] = Array.isArray(data?.accounts) ? data.accounts : [];
   const cards: any[] = Array.isArray(data?.cards) ? data.cards : [];
   const forced = accounts.filter((a) => (a.type === "saving" || a.type === "housing") && (+a.monthly || 0) > 0 && (!a.maturity || a.maturity >= today));
-  const dca = recentInvestPaceTs(Array.isArray(data?.invLogs) ? data.invLogs : []);
   const avg = recentAvgTs(tx, today);
   const expFixed = expF.reduce((s: number, f: any) => s + (+f.amount || 0), 0);
   const variable = Math.max(0, Math.round(avg.exp - expFixed));
@@ -224,34 +214,6 @@ function cashflowRiskItem(data: any, today: string, ym: string): Item | null {
     }
   }
   return null;
-}
-
-/* 3) 투자 계좌 수수료·환전 우대 기간 만료 — 7일 이내로 임박한 것만 (실행형) */
-function periodStateTs(today: string, from?: string, to?: string): { state: string; days?: number } {
-  if (!from && !to) return { state: "none" };
-  if (from && today < from) return { state: "before", days: daysBetween(today, from) };
-  if (to && today > to) return { state: "expired", days: daysBetween(to, today) };
-  return { state: "active", days: to ? daysBetween(today, to) : undefined };
-}
-function invPeriodItems(data: any, today: string): Item[] {
-  const out: Item[] = [];
-  const accounts: any[] = Array.isArray(data?.accounts) ? data.accounts : [];
-  for (const a of accounts) {
-    if (a?.type !== "invest") continue;
-    const f = a.fees || {}, x = a.fxPref || {};
-    const checks: [boolean, { state: string; days?: number }, string][] = [
-      [!!(+f.buy || +f.sell || +f.etc), periodStateTs(today, f.from, f.to), "수수료 우대"],
-      [!!(+x.pref || +x.spread), periodStateTs(today, x.from, x.to), "환전 우대"],
-    ];
-    for (const [has, st, label] of checks) {
-      if (!has || st.state !== "active" || st.days == null || st.days > 7) continue;
-      out.push({
-        emo: "⏰", title: `${a.name || "투자 계좌"} ${label} D-${st.days}`,
-        detail: `${st.days}일 뒤 기간이 끝나요 — 계속 쓰려면 계좌에서 다시 설정하세요`, kind: "invperiod",
-      });
-    }
-  }
-  return out;
 }
 
 function computeDigest(data: any) {
@@ -346,7 +308,6 @@ function computeDigest(data: any) {
   if (flowItem) items.push(flowItem);
 
   // 8) 투자 계좌 수수료·환전 우대 기간 만료 임박(7일 이내) — 실행형
-  items.push(...invPeriodItems(data, today));
 
   return { date: today, items, computedAt: new Date().toISOString() };
 }
@@ -531,7 +492,7 @@ Deno.serve(async (req: Request) => {
         return json({ ok: false, error: "이 계정에 등록된 기기가 없어요. 먼저 '푸시 알림 켜기'를 눌러주세요" }, 400);
       }
       const payload = JSON.stringify({
-        title: "🔔 테스트 알림", body: "알림이 정상적으로 도착했어요. Claude Flow Pro", url: "./", tag: "test",
+        title: "🔔 테스트 알림", body: "알림이 정상적으로 도착했어요. FRIDAY Flow", url: "./", tag: "test",
       });
       const results = [];
       for (const s of subs) {

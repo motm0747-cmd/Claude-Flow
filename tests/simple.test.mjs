@@ -118,32 +118,12 @@ const hOf = (view, sel) => p.evaluate(({ v, s }) => {
     const root = document.getElementById('view-assets');
     const rt = root.getBoundingClientRect().top;
     const top = (s) => { const e = root.querySelector(s); return e ? Math.round(e.getBoundingClientRect().top - rt) : -1; };
-    const al = root.querySelector('#alloc-card');
-    return { grp: top('#asset-groups > *'), alloc: top('#alloc-card'),
-      allocH: al ? Math.round(al.getBoundingClientRect().height) : -1,
-      allocTxt: al ? al.innerText : '', accTxt: (root.querySelector('#list-checking') || {}).innerText || '' };
+    return { grp: top('#asset-groups > *'), alloc: !!root.querySelector('#alloc-card'),
+      accTxt: (root.querySelector('#list-checking') || {}).innerText || '' };
   });
   ok('자산 탭: 내 계좌 묶음이 첫 화면 안에', r.grp > 0 && r.grp < 500, `${r.grp}px`);
-  ok('  자산 배분은 계좌 아래', r.alloc > r.grp, `계좌 ${r.grp}px · 배분 ${r.alloc}px`);
-  ok('  배분은 접혀 한 줄', r.allocH > 0 && r.allocH < 110, `${r.allocH}px`);
-  ok('  접혀도 상태 한 마디는 남는다', /목표|조정|맞음/.test(r.allocTxt), JSON.stringify(r.allocTxt.slice(0, 50)));
+  ok('  자산 배분(리밸런싱)은 걷어냈다 — 자산·지출에 집중', r.alloc === false);
   ok('  주거래 잔액이 보인다', /하나 주거래/.test(r.accTxt), JSON.stringify(r.accTxt.slice(0, 40)));
-}
-
-/* ══════ ②-b 배분을 펼치면 도표와 제안이 그대로 ══════ */
-{
-  await ev(() => { S.alloc = { cash: 30, safe: 30, invest: 40 }; save(); toggleFold('alloc'); });
-  await p.waitForTimeout(400);
-  const r = await ev(() => {
-    const el = document.getElementById('alloc-card');
-    return { h: Math.round(el.getBoundingClientRect().height), txt: el.innerText,
-      bars: el.querySelectorAll('.legend-dot').length,
-      btn: [...el.querySelectorAll('button')].map((x) => x.textContent.trim()).join('|') };
-  });
-  ok('펼치면 배분 본문이 돌아온다', r.h > 180, `${r.h}px`);
-  ok('  세 묶음 비중 줄', r.bars >= 3, `${r.bars}개`);
-  ok('  목표 수정 버튼', /목표/.test(r.btn), r.btn);
-  ok('  목표를 정했으면 조정 제안', /%p|맞춰져/.test(r.txt), JSON.stringify(r.txt.slice(-80)));
 }
 
 /* ══════ ③ 설정 — 매일 쓰는 것이 한 화면에, 1년에 한 번은 접힌다 ══════ */
@@ -192,36 +172,17 @@ const hOf = (view, sel) => p.evaluate(({ v, s }) => {
   await p.evaluate(() => closeModal());
 }
 
-/* ══════ ④ 첫 실행 — 들어본 적 없는 것의 진척도를 내밀지 않는다 ══════ */
+/* ══════ ④ 첫 실행 — 점수 칩 대신 시작 안내 ══════
+   Health Score 는 걷어냈다(기록이 적으면 근거 없는 숫자였고, 자산·지출 관리와 거리가 멀었다). */
 {
   await p.evaluate(() => localStorage.clear());
   await p.reload({ waitUntil: 'load' });
   await p.waitForTimeout(900);
-  const r = await ev(() => {
-    const chip = document.getElementById('h-score-chip');
-    const root = document.getElementById('view-home');
-    return { shown: !!chip.offsetParent, txt: root.innerText,
-      h: Math.round(root.scrollHeight) };
-  });
-  ok('첫 실행에 Health Score 칩이 없다', r.shown === false, String(r.shown));
+  const r = await ev(() => ({ chip: !!document.getElementById('h-score-chip'), txt: document.getElementById('view-home').innerText,
+    fn: typeof window.healthScore }));
+  ok('Health Score 칩이 없다', r.chip === false && r.fn === 'undefined', `${r.chip} · ${r.fn}`);
   ok('  "0/10건" 이 화면에 없다', !/0\/10건/.test(r.txt));
   ok('  대신 시작 안내가 있다', /60초/.test(r.txt));
-}
-
-/* ══════ ④-b 한 건이라도 넣으면 진척도가 나온다 — 그때는 격려가 된다 ══════ */
-{
-  await p.evaluate(() => {
-    S.accounts = [{ id: 'chk', type: 'checking', name: '주거래', balance: 1000000, cur: 'KRW' }];
-    S.tx = [{ id: 't1', type: 'expense', date: todayStr(), amount: 9000, cat: '식비', memo: '김밥', payKind: 'cash' }];
-    _discInvalidate(); save(); renderAll();
-  });
-  await p.waitForTimeout(400);
-  const r = await ev(() => {
-    const chip = document.getElementById('h-score-chip');
-    return { shown: !!chip.offsetParent, txt: chip.innerText };
-  });
-  ok('1건 넣으면 진척도가 보인다', r.shown === true, String(r.shown));
-  ok('  몇 건 남았는지 말한다', /\/10건/.test(r.txt), JSON.stringify(r.txt));
 }
 
 /* ══════ ⑤ 안 쓰는 묶음은 제목째로 내려간다 ══════
@@ -272,12 +233,13 @@ const hOf = (view, sel) => p.evaluate(({ v, s }) => {
     return { heads: [...root.querySelectorAll('.ag-head')].filter(vis).map((e) => e.textContent.trim()),
       list: (document.getElementById('list-invest') || {}).innerText || '',
       slots: ['inv-alert', 'invperf-card', 'dca-card'].filter((id) => document.getElementById(id)),
+      bal: (document.getElementById('list-invest') || {}).innerText || '',
       sub: document.getElementById('a-total-sub').textContent,
       total: totalAssets() };
   });
   ok('투자 계좌를 만들면 "투자" 묶음이 돌아온다', r.heads.some((t) => /^투자/.test(t)), r.heads.join(' / '));
   ok('  계좌가 목록에 보인다', /연금저축/.test(r.list), JSON.stringify(r.list.slice(0, 40)));
-  ok('  수익률·DCA 칸도 같이 돌아온다', r.slots.length === 3, r.slots.join(','));
+  ok('  투자 분석 칸(수익률·DCA)은 없다 — 잔액만', r.slots.length === 0, r.slots.join(',') || '없음');
   ok('  총자산 부제에 투자가 다시 적힌다', /투자/.test(r.sub), r.sub);
   ok('  잔액이 총자산에 들어간다', r.total === 15400000, String(r.total));
 }
@@ -317,7 +279,7 @@ const hOf = (view, sel) => p.evaluate(({ v, s }) => {
   ok('  (비교할 숫자가 실제로 잡혔다)',
     typeof before.safe === 'number' && typeof before.tot === 'number' && before.tot > 0,
     JSON.stringify(before));
-  await ev(() => { toggleFold('pick'); toggleFold('alloc'); });
+  await ev(() => { toggleFold('pick'); });
   await p.waitForTimeout(400);
   const after = await snap();
   ok('접기/펴기는 숫자를 바꾸지 않는다',

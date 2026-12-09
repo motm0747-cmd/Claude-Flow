@@ -58,12 +58,11 @@ for (const typed of ['310000', '310,000', '310 000', '₩310,000', '310000원'])
     check(() => openBuyModal());
     check(() => openReconModal());
     check(() => openBudgetModal());
-    check(() => openWishModal());
     check(() => openFxModal());
     check(() => openSafeModal());
     check(() => {
       S.accounts.push({ id: 'iv', type: 'invest', name: '증권', balance: 0, cur: 'USD' });
-      save(); openInvLogModal('iv');
+      save(); openAccModal('iv');
     });
     check(() => { S.cards = [{ id: 'c1', type: 'credit', name: 'X', accountId: 'chk', payDay: 14, tiers: [], exclCats: [], perks: [], prepays: [], open: { ym: '', pending: 0, perf: 0 } }]; save(); openCardModal('c1'); });
     return [...new Set(out)];
@@ -158,15 +157,6 @@ for (const typed of ['310000', '310,000', '310 000', '₩310,000', '310000원'])
   const bd = await p.evaluate(() => { syncBd(); const v = bdDraft.total; closeModal(); return v; });
   ok('예산 총액도 쉼표를 받아들임', bd === 1000000, String(bd));
 
-  /* 위시 */
-  await p.evaluate(() => openWishModal());
-  await p.waitForTimeout(120);
-  await p.fill('#wi-name', '노트북');
-  await p.click('#wi-amt');
-  await p.keyboard.type('1,500,000');
-  await p.evaluate(() => saveWish());
-  const wi = await p.evaluate(() => ((S.wish || [])[0] || {}).amount);
-  ok('사고 싶은 것 금액도 쉼표를 받아들임', wi === 1500000, String(wi));
 
   /* 파서 자체 */
   const r = await p.evaluate(() => ({

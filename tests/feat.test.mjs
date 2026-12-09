@@ -26,51 +26,15 @@ r = await p.evaluate(() => {
     const d=new Date(base.getFullYear(),base.getMonth()-i,15);
     S.netHist[`${d.getFullYear()}-${pad(d.getMonth()+1)}-15`]=10000000-i*800000;
   }
-  save(); switchView('report'); setRepView('fore');   // 순자산 흐름은 '예측' 탭
+  save(); switchView('report');
   return {series:netSeries(13).length, html:$('nethist-card').textContent};
 });
 ok('월별 시계열 생성', r.series===7, `${r.series}개월`);
 ok('  카드에 흐름 표시', r.html.includes('순자산 흐름')&&r.html.includes('개월'), r.html.slice(0,60));
 ok('  증감 표시', /\+|−/.test(r.html));
 
-r = await p.evaluate(() => { S.netHist={}; save(); switchView('report'); setRepView('fore'); return $('nethist-card').textContent; });
+r = await p.evaluate(() => { S.netHist={}; save(); switchView('report'); return $('nethist-card').textContent; });
 ok('데이터 없을 때 안내', r.includes('오늘부터'), r.slice(0,40));
-
-// ══ 5. 자산 배분 ══
-r = await p.evaluate(() => {
-  const a=allocNow();
-  return {tot:a.tot, cash:a.g.cash, safe:a.g.safe, invest:a.g.invest};
-});
-ok('배분 집계', r.tot===10000000&&r.cash===3000000&&r.safe===5000000&&r.invest===2000000, JSON.stringify(r));
-
-/* 배분 카드는 이제 자산 탭 아래에 접혀 있다 (내 계좌가 먼저 와야 하므로).
-   여기서 보는 건 '계산과 문구가 맞는가' 이므로 펼친 상태로 읽는다.
-   접혔을 때 무엇이 남는지는 simple 묶음이 따로 본다. */
-r = await p.evaluate(() => { S.settings.fold={alloc:1}; switchView('assets'); return $('alloc-card').textContent; });
-ok('목표 미설정 시 안내', r.includes('목표 정하기')&&r.includes('30%'), r.slice(0,60));
-
-r = await p.evaluate(() => {
-  S.alloc={cash:30,safe:50,invest:20}; S.settings.fold={alloc:1}; save(); switchView('assets');
-  return $('alloc-card').textContent;
-});
-ok('목표대로면 제안 없음', r.includes('잘 맞춰져'), r.slice(-60));
-
-r = await p.evaluate(() => {
-  S.alloc={cash:10,safe:30,invest:60}; S.settings.fold={alloc:1}; save(); switchView('assets');
-  return $('alloc-card').textContent;
-});
-// 투자 목표 60% = 600만, 현재 200만 → 400만 옮겨야
-ok('이탈 시 옮길 금액 계산', r.includes('400만')&&r.includes('투자'), r.slice(-90));
-
-r = await p.evaluate(() => {
-  openAllocModal();
-  const before=$('al-hint').textContent;
-  $('al-cash').value=50; allocHint();
-  const after=$('al-hint').textContent;
-  closeModal();
-  return {before,after};
-});
-ok('합계 100% 안내', r.before.includes('100%')&&r.after.includes('초과'), r.after);
 
 // ══ 6. 목표 역산 ══
 r = await p.evaluate(() => {

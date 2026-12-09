@@ -43,8 +43,8 @@ ok('  계좌·카드 보존', await p.evaluate(()=>S.accounts.length===1&&S.card
 // 화면·모달 전수 렌더
 for(const v of ['home','cal','assets','cards','report']){ await p.evaluate(x=>switchView(x),v); await p.waitForTimeout(120); }
 const modals=['openTxModal','openSettings','openCardModal','openFxModal','openCatModal','openResetModal',
-  'openBudgetModal','openWishModal','openGoalModal','openDebtModal','openReconModal','openFixedModal',
-  'openAccModal','openDcaTargetModal','openFxFailModal','openInvLogModal',
+  'openBudgetModal','openGoalModal','openDebtModal','openReconModal','openFixedModal',
+  'openAccModal','openFxFailModal','openBuyModal','openSafeModal','openCardPickModal',
   'openVersionsModal','openAskModal','openFixCheckModal'];
 for(const m of modals){
   const r=await p.evaluate(n=>{ try{ if(typeof window[n]!=='function')return 'MISSING'; window[n](); return 'ok'; }

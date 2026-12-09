@@ -125,29 +125,6 @@ async function at(iso) {
   await ctx.close();
 }
 
-/* ══════ ⑤ 환율 — 지어낸 관측을 남기지 않는다 ══════ */
-{
-  const { ctx, p } = await at('2026-03-10T09:00:00+09:00');
-  const r = await p.evaluate(() => {
-    // 한 번도 환율을 받아온 적 없는 사람 (외부망 차단 등)
-    S.settings.fx = { usdkrw: 1380, at: '', auto: true, hist: {} };
-    save();
-    const before = Object.keys(S.settings.fx.hist).length;
-    // 앱을 8일 연속 열었다고 가정 — 시작 코드와 같은 조건을 그대로 쓴다
-    for (let i = 0; i < 8; i++) if (S.settings.fx && S.settings.fx.at) fxRecord(fxRate());
-    const after = Object.keys(S.settings.fx.hist).length;
-    const st = fxStats(6);
-    // 실제로 받아온 뒤에는 남아야 한다
-    S.settings.fx.at = todayStr();
-    fxRecord(1395);
-    return { before, after, enough: st.enough, n: st.n, afterReal: Object.keys(S.settings.fx.hist).length };
-  });
-  ok('받아온 적 없으면 관측을 남기지 않음', r.after === 0, `${r.after}개`);
-  ok('  따라서 "낮은 편/높은 편" 판정도 하지 않음', r.enough === false, `표본 ${r.n}개`);
-  ok('실제로 받아오면 그때부터 남음', r.afterReal === 1, `${r.afterReal}개`);
-  await ctx.close();
-}
-
 /* ══════ ⑥ 이거 사도 될까? ══════ */
 {
   const { ctx, p } = await at('2026-03-10T09:00:00+09:00');

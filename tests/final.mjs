@@ -2,8 +2,8 @@ import { chromium, APP, BASE } from './lib/env.mjs';
 const b=await chromium.launch();
 const errs=[];
 const modals=['openTxModal','openSettings','openCardModal','openFxModal','openCatModal','openResetModal',
-  'openBudgetModal','openWishModal','openGoalModal','openDebtModal','openReconModal','openFixedModal',
-  'openAccModal','openDcaTargetModal','openFxFailModal','openInvLogModal','openVersionsModal',
+  'openBudgetModal','openGoalModal','openDebtModal','openReconModal','openFixedModal',
+  'openAccModal','openFxFailModal','openVersionsModal','openBuyModal','openSafeModal',
   'openAskModal','openFixCheckModal'];
 
 for (const [w,h,label] of [[390,844,'폰'],[1024,1366,'패드'],[1512,982,'노트북']]) {
@@ -50,7 +50,7 @@ for (const [w,h,label] of [[390,844,'폰'],[1024,1366,'패드'],[1512,982,'노�
       await p.evaluate(()=>{try{closeModal()}catch(e){}});
     }
     // 개별 항목 편집 모달
-    for(const [fn,arg] of [['openTxModal','t1'],['openCardModal','c2'],['openAccModal','a2'],['openInvLogModal','a4']]){
+    for(const [fn,arg] of [['openTxModal','t1'],['openCardModal','c2'],['openAccModal','a2'],['openAccModal','a4']]){
       const res=await p.evaluate(([n,a])=>{try{window[n](a);return 'ok'}catch(e){return 'THROW:'+e.message}},[fn,arg]);
       if(res!=='ok') errs.push(`[${label}/${theme}] ${fn}(${arg}) → ${res}`);
       await p.evaluate(()=>{try{closeModal()}catch(e){}});

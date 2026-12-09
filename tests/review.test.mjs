@@ -184,12 +184,10 @@ const ev = async (p, fn, arg) => { try { return await p.evaluate(fn, arg); } cat
     S.tx.push({ id: 'iv', type: 'transfer', date: '2026-11-15', amount: 500000, fromId: 'chk', toId: 'inv', memo: '증권 납입', invLogId: 'L1', fxAt: 1 });
     S.invLogs.push({ id: 'L1', accountId: 'inv', date: '2026-11-15', amount: 500000, cur: 'KRW', fxAt: 1, txId: 'iv' });
     applyBalance(S.tx[S.tx.length - 1], 1); save();
-    const put0 = invPerf(accById('inv')).put;
     delTx('iv');
-    return { put0, put1: invPerf(accById('inv')).put, logs: S.invLogs.length, chk: accById('chk').balance, inv: accById('inv').balance };
+    return { logs: S.invLogs.length, chk: accById('chk').balance, inv: accById('inv').balance };
   });
-  ok('투자 납입을 지우면 납입 원금도 같이 빠진다', r2.put0 === 500000 && r2.put1 === 0 && r2.logs === 0,
-    `${r2.put0} → ${r2.put1} (기록 ${r2.logs}건) ${r2._err || ''}`);
+  ok('투자 납입을 지우면 남아 있던 납입 기록도 같이 빠진다', r2.logs === 0, `기록 ${r2.logs}건 ${r2._err || ''}`);
   ok('  잔액도 양쪽 다 돌아온다', r2.chk === 3000000 && r2.inv === 0, `${r2.chk} · ${r2.inv}`);
 
   // 고치는 사이 다른 기기에서 지워진 내역 — 멈추지 않고 알려준다
