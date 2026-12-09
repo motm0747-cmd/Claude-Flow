@@ -43,6 +43,11 @@
   // settings 도 여기 둔다 — 한 덩어리로 비교하면 폰에서 '남겨둘 돈' 을, PC 에서 화면 보기를
   // 바꾸기만 해도 한쪽이 통째로 사라진다. 항목별로 보면 서로 다른 설정은 둘 다 남는다.
   var KEY_MAPS = ['reports', 'briefs', 'budgets', 'netHist', 'scores', 'autoLog', 'settings'];
+  // 기기마다 따로 만드는 캐시 — FRIDAY 브리핑 문장, AI 진단처럼 같은 날 두 기기가 각자 만들면
+  // 내용이 다를 수밖에 없다. 충돌이 아니므로 알리지 않고 더 최근(at) 것을 남긴다.
+  var CACHE_KEYS = ['friday', 'flowAI', 'flowForecast'];
+  // 문자열 집합 — '확인함·숨김' 표시는 어느 기기에서 했든 둘 다 남는 게 맞다
+  var SET_LISTS = ['anomAck', 'quickHide'];
 
   var eq = function (a, b) { return JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b); };
   var byId = function (arr) {
@@ -140,6 +145,27 @@
         (m || []).concat(t || []).forEach(function (x) { if (x && x.id != null && order[x.id] === undefined) order[x.id] = n++; });
         list.sort(function (a, b2) { return (order[a.id] == null ? 1e9 : order[a.id]) - (order[b2.id] == null ? 1e9 : order[b2.id]); });
         out[k] = list;
+        return;
+      }
+
+      if (CACHE_KEYS.indexOf(k) >= 0) {
+        var at = function (x) { return (x && typeof x === 'object' && (x.at || x.failDay)) || ''; };
+        var vc = pick3(b, m, t, noBase);
+        if (m !== undefined && t !== undefined && !eq(m, t)) vc = at(m) >= at(t) ? m : t;
+        if (vc !== undefined) out[k] = vc;
+        return;
+      }
+
+      if (SET_LISTS.indexOf(k) >= 0 && (Array.isArray(m) || Array.isArray(t))) {
+        var sb = b || [], sm = m || [], st = t || [], seen = {}, res = [];
+        // 기준에 있던 것은 양쪽 다 남겨둔 것만, 새로 생긴 것은 어느 쪽이든
+        sm.concat(st).forEach(function (x) {
+          var key = JSON.stringify(x); if (seen[key]) return; seen[key] = 1;
+          var inB = sb.some(function (y) { return eq(x, y); });
+          var inM = sm.some(function (y) { return eq(x, y); }), inT = st.some(function (y) { return eq(x, y); });
+          if (inB ? (inM && inT) : true) res.push(x);
+        });
+        out[k] = res;
         return;
       }
 
@@ -369,8 +395,21 @@
     },
 
     /* ─────────────────────────── 내려받기(pull) ─────────────────────────── */
+    /* 앱을 켜면 getSession 과 onAuthStateChange 가 거의 동시에 pull 을 부른다. 둘이 겹치면
+       같은 리비전을 보고 둘 다 올리려 해서, 늦은 쪽이 거절돼 '충돌' 경로로 빠졌다 — 합칠 게
+       없는데도 매번 "동기화 충돌을 합쳤어요" 가 떴다. 그래서 한 번에 하나만 돌리고,
+       도는 중에 또 불리면 끝난 뒤 한 번만 더 받아온다. */
     pull: function (applyToApp) {
       if (!this.session || !this.client) return Promise.resolve();
+      var self = this;
+      if (this._pulling) { this._pullAgain = true; return this._pulling; }
+      this._pulling = this._pullOnce(applyToApp).then(function () {
+        self._pulling = null;
+        if (self._pullAgain) { self._pullAgain = false; return self.pull(true); }
+      }, function (e) { self._pulling = null; self._pullAgain = false; throw e; });
+      return this._pulling;
+    },
+    _pullOnce: function (applyToApp) {
       var self = this;
       this.setStatus('syncing');
       return this.client.from(TABLE).select('data,rev').eq('user_id', this.session.user.id).maybeSingle()
@@ -434,7 +473,7 @@
     _mergeDown: function (local, row, applyToApp) {
       var merged = merge3(this.readBase(), local, row.data);
       if (eq(merged.data, row.data)) return this.adopt(row, applyToApp);
-      return this._resolveConflict(local, row, true);
+      return this._resolveConflict(local, row);
     },
 
     adopt: function (row, applyToApp) {
@@ -555,7 +594,7 @@
     readBase: function () { try { return JSON.parse(localStorage.getItem(BASE_KEY) || 'null'); } catch (e) { return null; } },
 
     /* 동시 편집 — 양쪽을 합쳐서 다시 올린다. 무엇이 합쳐졌는지는 사용자에게 알린다. */
-    _resolveConflict: function (local, row, quiet) {
+    _resolveConflict: function (local, row) {
       var self = this;
       var theirs = row.data;
       if (theirs == null) {                        // 서버가 값을 못 준 경우 → 받아와서 다시 시도
@@ -581,9 +620,9 @@
             try { window.reloadStateFromStorage({ base: base, mine: local, theirs: theirs }); } catch (e) {}
           }
           self.lastMerge = s;
-          /* 받아오다 합친 경우(quiet)는 평소의 동기화다 — 서로 다른 기록이 합쳐진 것뿐이면
-             알릴 일이 아니다. 같은 칸을 서로 다르게 고쳐 한쪽을 버렸을 때만 말한다. */
-          if (!quiet || s.clashed || s.fields.length) self._emitMerge(s);
+          /* 서로 다른 기록이 합쳐진 것뿐이면 평소의 동기화다 — 알릴 일이 아니다.
+             같은 칸을 서로 다르게 고쳐 한쪽을 버렸을 때만 말한다. */
+          if (s.clashed || s.fields.length) self._emitMerge(s);
         });
     },
 
