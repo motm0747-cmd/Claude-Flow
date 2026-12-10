@@ -905,7 +905,7 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
 
 <script>
 /* ═════════ 데이터 & 저장 ═════════ */
-const APP_BUILD='20261210-cards';
+const APP_BUILD='20261210-fxstart';
 const KEY='claudeflow_v1';
 const BROKEN_KEY='claudeflow_broken';   // 읽지 못한 원본을 옮겨 두는 곳(복구용)
 const store={
@@ -1433,8 +1433,12 @@ function cardPayOn(card,P,seen){
     const b=cardBill(card,P,seen===1), ahead=P>cur?cardFixedAhead(card,cur):0;
     return{v:b.net+ahead,est:P>cur,parts:billParts(b,ahead)};
   }
-  const pace=cardCycleEstimate(card,cur), b=cardBill(card,P,false);
-  return{v:pace+b.net,est:true,parts:[{n:'평소 사용 (이번 달 페이스)',v:Math.round(pace)},...(b.net?[{n:'할부',v:Math.round(b.net)}]:[])]};
+  // 그 뒤 — 평소 사용(이번 달에서 고정비를 뺀 페이스) + 그 달 고정비 + 그 달 할부 회차
+  const usage=prevYM(P);
+  const pace=Math.max(0,cardLumpSpend(card,cur)-monthBillDisc(card,cur)-cardFixedRecorded(card,cur));
+  const fx=cardFixedAhead(card,usage), b=cardBill(card,P,false);
+  return{v:pace+fx+b.net,est:true,parts:[{n:'평소 사용 (이번 달 페이스)',v:Math.round(pace)},
+    ...(fx?[{n:'고정비 (예정)',v:Math.round(fx)}]:[]),...(b.net?[{n:'할부',v:Math.round(b.net)}]:[])]};
 }
 /* 고정비가 신용카드로 나가는가 — 신용카드만 결제일에 모아서 빠진다. 체크카드는 쓰는 날 통장에서 바로 */
 const viaCredit=f=>f.payKind==='card'&&(cardById(f.payId)||{}).type==='credit';
@@ -1560,17 +1564,33 @@ function fixedPerks(f,ym){
     return{p,v:Math.round(v),bill:!!p.bill,active,card};
   });
 }
+/* 이 고정비가 ym 월에 자동 기록되는가(될 것인가) — autoApplyFixed 와 **같은 조건**.
+ * 예전에는 앞날 계산이 이 조건을 따로 흉내 내다 '등록 전 날짜(since)' 를 빠뜨려서, 날짜를
+ * 이미 지난 날로 고친 고정비가 이번 달엔 기록되지 않는데도 카드값 '예정' 에 들어갔다. */
+function fixedRecordsIn(f,ym){
+  if(!fixedActiveOn(f,ym))return false;
+  const d=domDate(f.day,ym);
+  if(!fixedOnDate(f,d))return false;
+  if(f.since&&d<f.since)return false;                     // 등록하기 전 날짜는 기록하지 않는다
+  if(autoDone('fx',f.id,ym))return false;                 // 이미 넣었다(지웠더라도 다시 넣지 않는다)
+  return !S.tx.some(t=>t.fixedId===f.id&&ymOf(t.date)===ym);
+}
+/* 다음으로 기록될 날 — 이번 달부터 1년 안에서 */
+function fixedNextDate(f){
+  let ym=thisYM();
+  for(let i=0;i<13;i++,ym=nextYM(ym))if(fixedRecordsIn(f,ym))return domDate(f.day,ym);
+  return '';
+}
 const fixedBillDisc=(f,ym)=>fixedPerks(f,ym).filter(x=>x.active&&x.bill).reduce((s,x)=>s+x.v,0);
 /* 이번 달에 아직 기록되지 않은(결제일 전) 이 카드의 고정비 — 할인 반영 */
 function cardFixedAhead(card,ym){
-  return S.fixed.filter(f=>(f.kind||'expense')!=='income'&&f.payKind==='card'&&f.payId===card.id
-      &&fixedActiveOn(f,ym)&&fixedOnDate(f,domDate(f.day,ym))&&!autoDone('fx',f.id,ym)
-      &&!S.tx.some(t=>t.fixedId===f.id&&ymOf(t.date)===ym))
+  return S.fixed.filter(f=>(f.kind||'expense')!=='income'&&f.payKind==='card'&&f.payId===card.id&&fixedRecordsIn(f,ym))
     .reduce((s,f)=>s+Math.max(0,(+f.amount||0)-fixedBillDisc(f,ym)),0);
 }
-/* 한 달 카드값 페이스 — 이번 달 일시불(청구할인 뺀 값) + 아직 안 나간 고정비. 할부 회차는 cardBill 이 따로 센다 */
-function cardCycleEstimate(card,ym){
-  return Math.max(0,cardLumpSpend(card,ym)-monthBillDisc(card,ym))+cardFixedAhead(card,ym);
+/* 이번 달에 이미 기록된 이 카드 고정비(할인 뺀 값) — 페이스에서 고정비를 따로 세려고 뺀다 */
+function cardFixedRecorded(card,ym){
+  return monthTx(ym).filter(t=>t.type==='expense'&&t.payKind==='card'&&t.payId===card.id&&t.fixedId)
+    .reduce((s,t)=>{const f=S.fixed.find(x=>x.id===t.fixedId); return s+Math.max(0,t.amount-(f?fixedBillDisc(f,ym):0));},0);
 }
 function fixedPerkLine(f){
   const ps=fixedPerks(f); if(!ps.length)return'';
@@ -2036,8 +2056,7 @@ function cardInstInfo(card){
 function checkFixedLeft(card){
   const cur=thisYM(), today=todayStr();
   return S.fixed.filter(f=>(f.kind||'expense')!=='income'&&f.payKind==='card'&&f.payId===card.id
-    &&fixedActiveOn(f,cur)&&domDate(f.day,cur)>=today&&fixedOnDate(f,domDate(f.day,cur))
-    &&!autoDone('fx',f.id,cur)&&!S.tx.some(t=>t.fixedId===f.id&&ymOf(t.date)===cur));
+    &&domDate(f.day,cur)>=today&&fixedRecordsIn(f,cur));
 }
 function renderHomeCards(){
   const el=$('home-cards'); if(!el)return;
@@ -3191,7 +3210,13 @@ function fixedRow(f){
       <div class="a-sub">매월 ${f.day}일${f.cat?` · ${esc(f.cat)}`:''} · ${isInc?'입금':'출금'} ${esc(pay)}</div>
       ${vary?`<div class="a-sub">${vn?`예상 금액 = 최근 ${vn}달 평균`:'예상 금액 = 처음 입력한 값 (실제 금액을 기록하면 평균으로 바뀌어요)'}</div>`:''}
       <div class="a-sub">📅 ${fixedPeriodLabel(f)}</div>
-      ${isInc?'':(()=>{const l=fixedPerkLine(f);return l?`<div class="a-sub">${l}</div>`:''})()}</div>
+      ${isInc?'':(()=>{const l=fixedPerkLine(f);return l?`<div class="a-sub">${l}</div>`:''})()}
+      ${(()=>{ if(inactive||expired)return'';
+        const nd=fixedNextDate(f); if(!nd)return'';
+        const first=!S.tx.some(t=>t.fixedId===f.id);
+        const card=viaCredit(f)?cardById(f.payId):null;
+        const pay=card?` → ${mdLabel(domDate(card.payDay||1,nextYM(ymOf(nd))))} 카드값`:'';
+        return`<div class="a-sub">🗓️ ${mdLabel(nd).replace(/^0/,'').replace('/0','/')} ${first?'첫 기록':'다음 기록'}${pay}</div>`; })()}</div>
     <div class="a-amt num" style="color:${isInc?'var(--green)':'var(--ink)'}">${vary?'약 ':''}${isInc?'+':'−'}${fmt(f.amount)}</div>
   </div>`;
 }
@@ -3424,10 +3449,8 @@ function autoApplyFixed(){ // 결제일 지난 고정 항목 자동 기록 (지�
   pendingMonths().forEach(ym=>{
     const day=(ym===cur)?today:daysIn(ym);   // 지난 달은 그 달 끝까지 본다
     S.fixed.forEach(f=>{
-      if(!fixedDueOn(f,ym,day))return;
-      if(f.since&&domDate(f.day,ym)<f.since)return;     // 등록하기 전의 달은 메우지 않는다
-      if(autoDone('fx',f.id,ym))return;                 // 이미 넣었다(지웠더라도 다시 넣지 않는다)
-      if(S.tx.some(t=>t.fixedId===f.id&&ymOf(t.date)===ym))return;
+      // 기간·등록 전 날짜·이미 넣음 판정은 fixedRecordsIn 하나로 — 앞날 계산도 같은 함수를 쓴다
+      if(!fixedDueOn(f,ym,day)||!fixedRecordsIn(f,ym))return;
       const isInc=(f.kind||'expense')==='income';
       if(isInc&&f.vary)return;                          // 금액이 매달 다른 수입은 묻고 기록한다(varyPending)
       const t={id:uid(),type:isInc?'income':'expense',date:domDate(f.day,ym),amount:f.amount,
@@ -3466,9 +3489,7 @@ function varyPending(){
   pendingMonths().forEach(ym=>{
     const day=(ym===cur)?today:daysIn(ym);
     S.fixed.forEach(f=>{
-      if(!f.vary||(f.kind||'expense')!=='income'||!fixedDueOn(f,ym,day))return;
-      if(f.since&&domDate(f.day,ym)<f.since)return;
-      if(autoDone('fx',f.id,ym))return;
+      if(!f.vary||(f.kind||'expense')!=='income'||!fixedDueOn(f,ym,day)||!fixedRecordsIn(f,ym))return;
       if(S.tx.some(t=>varyMatch(f,t)&&ymOf(t.date)===ym))return;
       out.push({f,ym,date:domDate(f.day,ym)});
     });

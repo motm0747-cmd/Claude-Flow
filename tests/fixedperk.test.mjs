@@ -62,18 +62,19 @@ r = await p.evaluate(() => {
   const c=cardById('c1'), ym=thisYM();
   _discInvalidate();
   const spend=cardMonthSpend('c1',ym), disc=monthBillDisc(c,ym);
-  return {spend, disc, ahead:cardFixedAhead(c,ym), est:cardCycleEstimate(c,ym)};
+  return {spend, disc, ahead:cardFixedAhead(c,ym)};
 });
 ok('결제일 전 고정비(넷플릭스 17,000·헬스장 60,000)도 카드값 추정에', r.ahead===77000, String(r.ahead));
-ok('  다음 회차 추정 = 사용액 − 청구할인 + 남은 고정비', r.est===r.spend-r.disc+77000 && r.disc===5000, `${r.spend}−${r.disc}+${r.ahead}=${r.est}`);
+ok('  12월 사용 55,000 · 청구할인 5,000', r.spend===55000 && r.disc===5000, `${r.spend} / ${r.disc}`);
 r = await p.evaluate(() => {
   const plan=cashflowPlan(90), evs=[];
   plan.line.forEach(pt=>(pt.ev||[]).forEach(e=>{ if(e.t==='card')evs.push({...e,d:pt.d}); }));
-  return {evs, est:cardCycleEstimate(cardById('c1'),thisYM()), net:creditPendingNet(cardById('c1'))};
+  return {evs, net:creditPendingNet(cardById('c1'))};
 });
 // 12월 사용분은 1/25 결제 — 할인 후 50,000 + 아직 안 나간 12월 고정비 77,000
 ok('  현금흐름: 1/25 결제 = 12월 사용분(할인 후) + 남은 고정비', r.evs.length>=1 && r.evs[0].d==='2027-01-25' && r.evs[0].v===50000+77000, JSON.stringify(r.evs[0]));
-ok('  현금흐름: 그다음 결제는 할인·고정비 반영 페이스', r.evs.length>1 && r.evs[1].v===r.est && r.evs[1].est, JSON.stringify(r.evs[1]));
+// 2/25 = 1월 사용분 추정 — 평소 사용(12월에서 고정비 뺀 것) 0 + 1월 고정비 (통신 50,000 + 넷플릭스 17,000 + 헬스장 60,000)
+ok('  현금흐름: 2/25 결제 = 평소 사용 + 1월 고정비(할인 반영)', r.evs.length>1 && r.evs[1].d==='2027-02-25' && r.evs[1].v===127000 && r.evs[1].est, JSON.stringify(r.evs[1]));
 
 // ⑤ 고정비를 입력하는 동안 혜택 미리보기
 r = await p.evaluate(() => {
