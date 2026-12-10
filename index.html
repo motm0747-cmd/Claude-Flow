@@ -905,7 +905,7 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
 
 <script>
 /* ═════════ 데이터 & 저장 ═════════ */
-const APP_BUILD='20261210-fxstart';
+const APP_BUILD='20261210-fxchoice';
 const KEY='claudeflow_v1';
 const BROKEN_KEY='claudeflow_broken';   // 읽지 못한 원본을 옮겨 두는 곳(복구용)
 const store={
@@ -3245,7 +3245,9 @@ function renderFixed(){
         <b class="num ${net>=0?'pos':'neg'}">${net>=0?'+':'−'}${fmt(Math.abs(net))}</b></div>`:'');
   }
 }
+let fxStartPick=null;    // 새 고정 항목: 'this' | 'next' | null(날짜로 정함)
 function openFixedModal(id,presetKind){
+  fxStartPick=null;
   const f=id?S.fixed.find(x=>x.id===id):null;
   const kind=f?(f.kind||'expense'):(presetKind||'expense');
   const isInc=kind==='income';
@@ -3261,7 +3263,9 @@ function openFixedModal(id,presetKind){
       <div class="field"><label>매월 ${isInc?'입금일':'결제일'}</label><input type="number" inputmode="numeric" id="fx-day" min="1" max="31" value="${f?f.day:1}" oninput="fxStartHint()">
         ${(f&&+f.day>28)?`<div class="tiny" style="margin-top:4px">2월처럼 짧은 달은 <b>그 달 마지막 날</b>에 기록돼요.</div>`:''}</div>
     </div>
-    ${f?'':`<div class="tiny" id="fx-start-hint" style="margin:-6px 0 12px"></div>`}
+    ${f?'':`<div class="field"><label>언제부터 기록할까요?</label>
+      <div class="seg" id="fx-start"><button data-s="this" onclick="fxStartSet('this')">이번 달부터</button><button data-s="next" onclick="fxStartSet('next')">다음 달부터</button></div>
+      <div class="tiny" id="fx-start-hint" style="margin-top:6px"></div></div>`}
     ${isInc?'':`<div class="tiny" id="fx-perk" style="margin:-4px 0 12px"></div>`}
     ${isInc?`<div class="field"><label class="cb-row"><input type="checkbox" id="fx-vary" ${f&&f.vary?'checked':''}
         onchange="$('fx-amt-l').textContent=this.checked?'예상 금액 (원)':'금액 (원)';$('fx-vary-hint').style.display=this.checked?'':'none';$('fx-auto-hint').style.display=this.checked?'none':''">
@@ -3270,7 +3274,7 @@ function openFixedModal(id,presetKind){
         예상 금액은 실제로 받은 <b>최근 3달 평균</b>으로 알아서 바뀌고, '쓸 수 있는 돈'·현금흐름은 이 값으로 계산해요.</div></div>`:''}
     <div class="grid2">
       <div class="field"><label>카테고리</label><select id="fx-cat">${cats.map(([e,n])=>`<option ${f&&f.cat===n?'selected':''}>${esc(n)}</option>`).join('')}</select></div>
-      <div class="field"><label>${isInc?'입금 계좌':'결제수단'}</label><select id="fx-pay" onchange="fxPerkHint()">
+      <div class="field"><label>${isInc?'입금 계좌':'결제수단'}</label><select id="fx-pay" onchange="fxPerkHint();fxStartHint()">
         ${isInc?'':S.cards.map(c=>`<option value="card|${c.id}" ${f&&f.payKind==='card'&&f.payId===c.id?'selected':''}>${esc(c.name)}</option>`).join('')}
         ${S.accounts.filter(a=>isInc?true:a.type==='checking').map(a=>`<option value="account|${a.id}" ${f&&f.payKind==='account'&&f.payId===a.id?'selected':''}>${ACC_META[a.type].emo} ${esc(a.name)}</option>`).join('')}
         <option value="cash|" ${f&&f.payKind==='cash'?'selected':''}>현금</option>
@@ -3278,11 +3282,11 @@ function openFixedModal(id,presetKind){
     </div>
     <div class="field"><label>적용 기간 (선택 — 비우면 무기한)</label>
       <div class="grid2">
-        <div><input type="date" id="fx-from" value="${f?f.from||'':''}"><div class="tiny" style="margin-top:3px">시작일</div></div>
+        <div><input type="date" id="fx-from" value="${f?f.from||'':''}" onchange="fxStartHint()"><div class="tiny" style="margin-top:3px">시작일</div></div>
         <div><input type="date" id="fx-to" value="${f?f.to||'':''}"><div class="tiny" style="margin-top:3px">종료일</div></div>
       </div>
       <div class="tiny" style="margin-top:6px">💡 1년 약정 구독이나 방학 동안만 하는 과외처럼 <b>끝나는 날이 정해진</b> 항목은 종료일을 넣어두면 그 이후엔 자동 기록이 멈춰요. 비워두면 계속 반복됩니다.</div>
-      <button class="btn ghost sm block" style="margin-top:7px" onclick="$('fx-from').value='';$('fx-to').value='';toast('무기한으로 설정했어요')">기간 지우기 (무기한)</button></div>
+      <button class="btn ghost sm block" style="margin-top:7px" onclick="$('fx-from').value='';$('fx-to').value='';fxStartHint();toast('무기한으로 설정했어요')">기간 지우기 (무기한)</button></div>
     ${f?`<div class="field"><label class="cb-row"><input type="checkbox" id="fx-active" ${f.active!==false?'checked':''}><span>활성 (매달 자동 반영)</span></label></div>`:''}
     <div class="tiny" id="fx-auto-hint" style="margin-bottom:12px;${isInc&&f&&f.vary?'display:none':''}">💡 ${isInc?'입금일이 지나면 앱을 열 때 자동으로 수입에 기록돼요.':'결제일이 지나면 앱을 열 때 자동으로 지출에 기록돼요. 자동 기록분은 과소비 경고에서 제외됩니다.'}</div>
     <div style="display:flex;gap:8px">
@@ -3309,8 +3313,9 @@ function fxPerkHint(){
 function fxSeg(btn,id){
   const k=btn.dataset.k;
   const cur={name:val('fx-name'),amount:val('fx-amt'),day:val('fx-day'),from:val('fx-from'),to:val('fx-to')};
-  const vary=chkVal('fx-vary',false);
+  const vary=chkVal('fx-vary',false), pick=fxStartPick;
   openFixedModal(id||null,k);
+  fxStartPick=pick;
   // 입력값 유지
   if($('fx-name'))$('fx-name').value=cur.name;
   if($('fx-amt'))$('fx-amt').value=cur.amount;
@@ -3318,6 +3323,7 @@ function fxSeg(btn,id){
   if($('fx-from'))$('fx-from').value=cur.from;
   if($('fx-to'))$('fx-to').value=cur.to;
   if($('fx-vary')&&vary){$('fx-vary').checked=true;$('fx-vary').onchange();}
+  fxStartHint();
 }
 function saveFixed(id){
   const name=val('fx-name').trim(), amt=Math.round(numVal('fx-amt')), day=Math.min(31,Math.max(1,numVal('fx-day')||1));
@@ -3330,32 +3336,44 @@ function saveFixed(id){
   const data={kind,name,amount:amt,day,cat:val('fx-cat'),payKind:pk,payId:pi||'',from,to,active:chkVal('fx-active',true),
     vary:kind==='income'&&chkVal('fx-vary',false)};
   if(id){ Object.assign(S.fixed.find(x=>x.id===id),data); commit('저장했어요'); return; }
-  // 새로 등록: 이번 달 결제일이 이미 지났으면 이번 달은 건너뛰고 다음 달부터 기록
+  // 새로 등록 — 이번 달부터 / 다음 달부터 (사용자가 고른 것, 안 골랐으면 날짜로 정한 기본값)
   // (말일 결제는 짧은 달에 당겨지므로 domDate 로 잡는다 — `2월 31일` 같은 날짜를 시작일로
   //  박아두면 2월 28일 결제가 '시작 전' 으로 판정돼 그 달을 통째로 건너뛴다)
-  let skipped=false;
-  const today=todayStr();
+  const today=todayStr(), cur=thisYM(), thisDue=domDate(day,cur);
+  const pick=fxStartPick||fxStartDefault(day);
+  let msg='저장했어요', backfill=false;
   if(!data.from){
-    if(domDate(day,thisYM())<today){ data.from=domDate(day,nextYM(thisYM())); skipped=true; }
+    if(pick==='next'){ data.from=domDate(day,nextYM(cur)); msg=`저장했어요 · ${mdLabel(data.from)}부터 기록돼요`; }
+    else if(thisDue<today){ backfill=true; }
   }
   /* 등록한 날보다 앞선 달은 메우지 않는다. 석 달째 쓰던 사람이 오늘 월세를 처음 등록하면
-     지난 석 달 치가 한꺼번에 기록돼 잔액이 통째로 틀어졌다.
-     시작일을 직접 과거로 넣었다면 그건 사용자가 정한 것이므로 그날부터 메운다. */
-  data.since=(data.from&&data.from<today)?data.from:today;
+     지난 석 달 치가 한꺼번에 기록돼 잔액이 통째로 틀어졌다. 다만 '이번 달부터' 를 고르면
+     이번 달 것만은 기록한다. 시작일을 직접 과거로 넣었다면 그건 사용자가 정한 것이므로 그날부터 메운다. */
+  data.since=backfill?thisDue:((data.from&&data.from<today)?data.from:today);
   S.fixed.push({id:uid(),...data});
-  commit(skipped?`저장했어요 · 이번 달 ${day}일은 지나서 다음 달부터 기록돼요`:'저장했어요');
+  if(backfill){ autoApplyFixed(); msg=data.vary?'저장했어요 · 이번 달 받은 금액을 물어볼게요':`저장했어요 · 이번 달 ${mdLabel(thisDue)}분을 기록했어요`; }
+  commit(msg);
 }
-// 새 고정 항목 등록 시 '언제부터 기록되는지' 안내
+/* 새 고정 항목 — 이번 달부터 기록할지, 다음 달부터 할지.
+ * 이번 달 날짜가 아직 안 왔으면 '이번 달부터' 가, 이미 지났으면 '다음 달부터' 가 기본이다.
+ * 이미 지난 날을 '이번 달부터' 로 고르면 이번 달 것(이미 낸 것)을 바로 기록한다 —
+ * 카드로 냈다면 다음 결제일 카드값에 들어간다. 시작일(적용 기간)을 직접 넣으면 그날이 우선이다. */
+function fxStartDefault(day){ return domDate(day,thisYM())<todayStr()?'next':'this'; }
+function fxStartSet(v){ fxStartPick=v; fxStartHint(); }
 function fxStartHint(){
   const el=$('fx-start-hint'); if(!el)return;
   const day=Math.min(31,Math.max(1,numVal('fx-day')||1));
-  const today=todayStr(), thisDue=domDate(day,thisYM());
-  if(thisDue<today){
-    const nm=nextYM(thisYM());
-    el.innerHTML=`🗓️ 이번 달 ${day}일은 이미 지나서 <b>${+nm.slice(5)}월 ${day}일부터</b> 기록돼요.`;
-  }else{
-    el.innerHTML=`🗓️ <b>이번 달 ${day}일</b>부터 기록돼요.`;
-  }
+  const today=todayStr(), cur=thisYM(), nm=nextYM(cur), thisDue=domDate(day,cur), nextDue=domDate(day,nm);
+  const pick=fxStartPick||fxStartDefault(day), passed=thisDue<today;
+  document.querySelectorAll('#fx-start button').forEach(b=>b.classList.toggle('on',b.dataset.s===pick));
+  if(val('fx-from')){ el.innerHTML=`🗓️ 적용 기간의 <b>시작일(${esc(val('fx-from'))})</b>부터 기록돼요.`; return; }
+  const isInc=!!document.querySelector('#fx-seg button.on[data-k="income"]');
+  const [pk,pi]=(val('fx-pay')||'').split('|'), card=pk==='card'?cardById(pi):null;
+  const bill=d=>card&&card.type==='credit'&&!isInc?` · <b>${mdLabel(domDate(card.payDay||1,nextYM(ymOf(d))))}</b> 카드값에 들어가요`:'';
+  const md=d=>`${+d.slice(5,7)}월 ${+d.slice(8)}일`;
+  if(pick==='next') el.innerHTML=`🗓️ 이번 달은 건너뛰고 <b>${md(nextDue)}</b>부터 기록돼요${bill(nextDue)}.`;
+  else if(passed) el.innerHTML=`🗓️ 이번 달 ${md(thisDue)}분을 <b>지금 바로 기록</b>해요 (이미 ${isInc?'받은':'낸'} 경우)${bill(thisDue)}.`;
+  else el.innerHTML=`🗓️ <b>${md(thisDue)}</b>에 처음 기록돼요${bill(thisDue)}.`;
 }
 function delFixed(id){
   const f=S.fixed.find(x=>x.id===id);
