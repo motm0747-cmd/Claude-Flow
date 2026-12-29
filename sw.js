@@ -3,7 +3,8 @@
  * 목적: 설치형 PWA + 오프라인 동작. 앱 껍데기는 캐시, API 호출은 절대 캐시하지 않음.
  * 캐시 버전을 올리면(아래 CACHE) 이전 캐시는 자동 정리된다.
  * ═══════════════════════════════════════════════════════════════════════ */
-const CACHE = 'claude-flow-v47';
+const CACHE = 'claude-flow-v48';
+const CACHE_PREFIX = 'claude-flow-';   // 같은 도메인의 다른 앱(Winter Arc) 캐시는 건드리지 않는다
 
 // 앱 껍데기(오프라인에도 떠야 하는 정적 자원)
 const SHELL = [
@@ -30,7 +31,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -117,10 +118,12 @@ self.addEventListener('push', (e) => {
 // ── 알림 클릭 → 앱 열기/포커스 ──
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
-  const url = (e.notification.data && e.notification.data.url) || './';
+  const scope = self.registration.scope;
+  const url = new URL((e.notification.data && e.notification.data.url) || './', scope).href;
   e.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
-      for (const c of list) { if ('focus' in c) return c.focus(); }
+      // 같은 도메인의 다른 앱 창을 앞으로 가져오지 않게, 이 앱 주소 아래의 창만 본다
+      for (const c of list) { if (c.url.startsWith(scope) && 'focus' in c) return c.focus(); }
       if (self.clients.openWindow) return self.clients.openWindow(url);
     })
   );
