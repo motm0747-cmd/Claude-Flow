@@ -701,13 +701,22 @@
      * 로그인한 사용자만 호출 가능(JWT는 supabase-js가 자동 첨부).
      * 서버에 저장된 키를 쓰므로 브라우저에 키가 노출되지 않고, 모든 기기 공용. */
     aiReady: function () { return !!(this.client && this.session); },
-    callAI: function (prompt) {
+    /* opt: {json, temperature} — 예전 서버는 모르는 칸을 무시하므로 같이 보내도 된다 */
+    callAI: function (prompt, opt) {
+      var body = { prompt: prompt };
+      if (opt && opt.json) body.json = true;
+      if (opt && typeof opt.temperature === 'number') body.temperature = opt.temperature;
+      return this.callAIRaw(body).then(function (d) { return (d && d.text) || ''; });
+    },
+    /* 대화·도구 호출용: {prompt, system, contents, tools, temperature, json} 을 그대로 보내고
+       응답 본문({v:2,text,content} — 예전 서버는 {text})을 그대로 돌려준다 */
+    callAIRaw: function (body) {
       if (!this.client || !this.session) return Promise.reject(new Error('로그인이 필요해요'));
       var self = this;
-      return this.client.functions.invoke('ai', { body: { prompt: prompt } }).then(function (res) {
+      return this.client.functions.invoke('ai', { body: body }).then(function (res) {
         if (res.error) return self._fnError(res, '서버 AI 호출 실패');
         if (res.data && res.data.error) throw new Error(res.data.error);
-        return (res.data && res.data.text) || '';
+        return res.data || {};
       });
     },
 

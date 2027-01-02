@@ -6,7 +6,10 @@
    ④ 내역 탭: 달력 + 날짜별 통합 */
 import { chromium, APP, BASE } from './lib/env.mjs';
 const b = await chromium.launch();
-const p = await b.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+// '한 달치' 목록이 화면에 7일 넘게 있어야 하는 검사가 있어 날짜를 달 중순으로 고정한다 (월초에 돌리면 이번 달이 1~2일뿐)
+const bctx = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, timezoneId: 'Asia/Seoul', serviceWorkers: 'block' });
+const p = await bctx.newPage();
+await p.clock.install({ time: new Date('2026-12-24T10:00:00+09:00') });
 const errs = [];
 p.on('pageerror', e => errs.push('PAGEERROR: ' + e.message));
 p.on('console', m => { const t = m.text(); if (m.type() === 'error' && !/net::ERR|Failed to load resource|supabase/i.test(t)) errs.push(t); });

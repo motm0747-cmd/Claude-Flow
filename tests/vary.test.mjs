@@ -71,7 +71,8 @@ ok('  예상 금액 = 실제 받은 금액(1달)', r.est===432000, String(r.est)
 
 // ④ 최근 3달 평균
 r = await p.evaluate(() => {
-  const ym=thisYM(), p1=prevYM(ym), p2=prevYM(p1), p3=prevYM(p2);
+  // 위에서 기록한 달(입금일이 아직 안 왔으면 지난달)을 기준으로 그 전 3달을 만든다
+  const ym=ymOf(S.tx.find(x=>x.fixedId==='v1').date), p1=prevYM(ym), p2=prevYM(p1), p3=prevYM(p2);
   S.tx.push({id:'a1',type:'income',date:`${p1}-10`,amount:380000,cat:'아르바이트',memo:'알바비',payKind:'cash',payId:'',fixedId:'v1'});
   S.tx.push({id:'a2',type:'income',date:`${p2}-10`,amount:520000,cat:'아르바이트',memo:'알바비',payKind:'cash',payId:'',fixedId:'v1'});
   S.tx.push({id:'a3',type:'income',date:`${p3}-10`,amount:900000,cat:'아르바이트',memo:'알바비',payKind:'cash',payId:'',fixedId:'v1'});

@@ -721,7 +721,7 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
   <header>
     <div class="wordmark"><span class="mark" aria-hidden="true">F</span>FRIDAY <em>Flow</em></div>
     <div style="display:flex;gap:8px">
-      <button class="icon-btn" onclick="openAskModal()" aria-label="AI에게 물어보기" title="AI에게 물어보기">✦</button>
+      <button class="icon-btn" onclick="openAskModal()" aria-label="FRIDAY 와 대화" title="FRIDAY 와 대화">✦</button>
       <button class="icon-btn" onclick="openSettings()" aria-label="설정">⚙︎</button>
     </div>
   </header>
@@ -905,7 +905,7 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
 
 <script>
 /* ═════════ 데이터 & 저장 ═════════ */
-const APP_BUILD='20261210-fxchoice';
+const APP_BUILD='20270102-fridaychat';
 const KEY='claudeflow_v1';
 const BROKEN_KEY='claudeflow_broken';   // 읽지 못한 원본을 옮겨 두는 곳(복구용)
 const store={
@@ -4711,7 +4711,7 @@ async function genReport(ym,opt){
       const prompt=`${AI_PERSONA}\n아래 ${ymLabel(ym)} 가계부를 분석해서 JSON으로만 답해. 형식: {"headline":"신문 헤드라인 같은 한 문장(25자 내외)","commentary":"소비 패턴 해설 3~4문장. 구체적 숫자와 항목명 인용","tips":["다음 달 실천 팁1","팁2","팁3"]}
 commentary는 2~3개 문단으로 나눠 쓰고 문단 사이를 빈 줄로 띄워. 팁은 반드시 내 데이터에 근거해서 써. 목표·위시리스트가 있으면 언제 달성 가능한지, 카드 실적이 부족하면 얼마나 더 쓰면 되는지처럼 구체적으로.${aiCtx(ym)}
 데이터: 수입 ${st.inc}원(전월대비 ${st.incD===null?'비교불가':st.incD.toFixed(0)+'%'}), 지출 ${st.exp}원(전월대비 ${st.expD===null?'비교불가':st.expD.toFixed(0)+'%'}), 저축률 ${st.saveRate}%, 지출TOP3 ${st.top3.map(([c,v])=>`${c} ${v}원`).join(', ')||'없음'}, 최대 단일지출 ${st.maxTx?`${st.maxTx.memo||st.maxTx.cat} ${st.maxTx.amount}원`:'없음'}, 카테고리별 상세 ${JSON.stringify(catSums(ym).slice(0,8))}`;
-      const out=await gemini(prompt);
+      const out=await gemini(prompt,{json:true});
       const j=JSON.parse(out.replace(/```json|```/g,'').trim());
       if(j.headline&&j.commentary&&Array.isArray(j.tips)){headline=j.headline;aiText=j.commentary;tips=j.tips.slice(0,3);byAI=true;clearAIFail()}
     }catch(e){noteAIFail(e);aiFail=e.message}
@@ -4769,6 +4769,12 @@ function aiProfile(ym){
     memo[x.memo]=memo[x.memo]||{건수:0,금액:0}; memo[x.memo].건수++; memo[x.memo].금액+=x.amount;});
   const top=Object.entries(memo).sort((a,b)=>b[1].금액-a[1].금액).slice(0,8);
   if(top.length)p.자주쓴곳=top.map(([n,v])=>({곳:n,건수:v.건수,금액:v.금액}));
+  // 화면에 보이는 '지금' 숫자 — AI 가 카드값·할부를 짐작하지 않게 앱 계산을 그대로 준다
+  try{ const s=safeSpend(); if(s.ok)p.지금쓸수있는돈={금액:s.usable,기준:`${s.hz.name} ${s.hz.date}까지`,하루가능액:s.perDay}; }catch(e){}
+  try{ const cr=S.cards.filter(c=>c.type==='credit');
+    if(cr.length)p.다음카드결제=cr.map(c=>{const nb=nextBillOf(c);return{카드:c.name,날짜:nb.date,금액:Math.round(nb.net)};});
+    const L=frInstallments(); if(L.length)p.할부=L.map(x=>({이름:x.이름,카드:x.카드,월납:x.월납,남은회차:x.남은회차,마지막결제:x.마지막결제}));
+  }catch(e){}
   return p;
 }
 const AI_PERSONA=`너는 FRIDAY — 사용자의 가계부를 함께 관리하는 개인 재무 비서야. 따뜻하지만 직설적이고, 두루뭉술한 일반론 대신 아래 '내 재무 데이터'의 실제 숫자와 항목명(목표 이름, 카드 이름, 가맹점 등)을 인용해서 말해. 잘하고 있는 건 인정해주고, 바로 실행할 수 있는 다음 행동을 제시해. 데이터에 없는 건 지어내지 마.`;
@@ -4856,9 +4862,12 @@ async function fridayAsk(f){
     const prompt=`${AI_PERSONA}
 지금 앱을 연 사용자에게 오늘의 브리핑을 해줘. 아래 '오늘 챙길 것'은 앱이 정확히 계산한 사실이야 — 숫자를 바꾸지 말고 그대로 써.
 2~3문장, 존댓말, 친근한 비서 말투. 가장 급한 것부터, 마지막 문장은 지금 바로 할 수 있는 행동 하나로 끝내. 목록·마크다운 금지.
+앱이 계산한 [지금 상태]의 숫자(쓸 수 있는 돈, 다음 카드 결제)도 필요하면 인용해. 챙길 일이 없으면 지금 상태를 한 줄로 알려줘.
 [오늘 챙길 것]
-${facts}${aiCtx(thisYM())}`;
-    const text=(await gemini(prompt)).replace(/\*\*|##/g,'').trim();
+${facts}
+[지금 상태]
+${JSON.stringify(frSnapshot())}`;
+    const text=(await gemini(prompt,{temperature:0.5})).replace(/\*\*|##/g,'').trim();
     if(text){ S.friday={stamp:st,text:text.slice(0,400),at:new Date().toISOString()}; clearAIFail(); save(); }
   }catch(e){ S.friday=Object.assign({},S.friday,{failDay:todayStr()}); noteAIFail(e); }
   fridayBusy=false;
@@ -4873,7 +4882,7 @@ function renderFriday(){
   el.innerHTML=`<div class="friday">
     <div class="fr-head"><span class="fr-av">F</span><b>FRIDAY</b>
       <span class="fr-tag">${aiLine?'AI 브리핑':(aiEnabled()?(fridayBusy?'생각하는 중…':'오늘의 브리핑'):'오늘의 브리핑')}</span>
-      <button class="fr-ask" onclick="openAskModal()" aria-label="FRIDAY 에게 물어보기">물어보기</button></div>
+      <button class="fr-ask" onclick="openAskModal()" aria-label="FRIDAY 와 대화">대화</button></div>
     <div class="fr-line">${aiLine?esc(aiLine):fridayRuleLine(f)}</div>
     ${items.length?`<div class="fr-items">${items.map((x,i)=>`<div class="fr-item">
         <span class="fr-emo">${x.emo}</span>
@@ -4881,11 +4890,11 @@ function renderFriday(){
         ${x.act?`<button class="btn ${i===0?'primary':'ghost'} sm" onclick="${x.act.js}">${x.act.label}</button>`:''}</div>`).join('')}
       ${f.length>3?`<div class="tiny" style="margin-top:4px">그 밖에 ${f.length-3}가지는 아래 알림에 있어요</div>`:''}</div>`:''}
     <div class="fr-say">
-      <textarea id="fr-input" rows="1" placeholder="예: 점심 김밥천국 8000 하나카드" autocomplete="off"
+      <textarea id="fr-input" rows="1" placeholder="기록: 점심 김밥 8000 하나카드 · 질문: 다음 카드값 얼마야?" autocomplete="off"
         oninput="this.style.height='auto';this.style.height=(this.scrollHeight+2)+'px';this.style.overflowY=this.scrollHeight>158?'auto':'hidden'"
         onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();fridaySay()}"></textarea>
-      <button class="btn primary sm" onclick="fridaySay()">기록</button></div>
-    <div class="tiny" style="margin-top:6px">한 줄로 말하면 FRIDAY 가 금액·날짜·결제수단·카테고리를 알아서 채워요. 여러 건은 Shift+Enter 로 줄을 바꾸거나 ; 로 나눠요.</div>
+      <button class="btn primary sm" onclick="fridaySay()">보내기</button></div>
+    <div class="tiny" style="margin-top:6px">쓴 돈을 적으면 기록하고, 물어보면 내 가계부를 보고 답해요. 여러 건은 Shift+Enter 로 줄을 바꾸거나 ; 로 나눠요.</div>
   </div>`;
   if(aiEnabled()&&!aiLine)setTimeout(()=>fridayAsk(f),400);
 }
@@ -4969,7 +4978,7 @@ async function nlParseAI(lines){
 오늘은 ${todayStr()}. 결제수단 후보: ${[...cards,...accs,'현금'].join(', ')}. 지출 카테고리 후보: ${EXP_CATS.map(c=>c[1]).join(', ')}. 수입 카테고리 후보: ${INC_CATS.map(c=>c[1]).join(', ')}.
 금액을 알 수 없는 줄은 빼. 설명 없이 JSON 만.
 ${lines.join('\n')}`;
-  const out=await gemini(prompt);
+  const out=await gemini(prompt,{json:true,temperature:0.1});
   const arr=JSON.parse(out.replace(/```json|```/g,'').trim());
   return (Array.isArray(arr)?arr:[]).filter(x=>x&&+x.amount>0).map(x=>{
     const pay=nlPay(String(x.pay||''));
@@ -4981,12 +4990,22 @@ ${lines.join('\n')}`;
       payKind:pay?pay.payKind:'',payId:pay?pay.payId:'',months:1,from:'ai'};
   });
 }
+/* 기록인지 질문인지 — 물음표, 또는 '얼마야·언제·알려줘·남았어' 같은 묻는 말 */
+const FR_Q=/[?？]\s*$|얼마(야|지|예요|에요|나|니|냐|인가|일까|쯤|남|쓸|써|될|까)|언제|어때|어떻게|왜|뭐(야|가|를|지|에)|무엇|알려|몇\s?(개|달|번|일|건|원)|남았|될까|돼\s*$|괜찮을까|할까|추천|분석|비교해|줄이려면|요약해|정리해/;
+function frIsQuestion(line){ return FR_Q.test(String(line||'').trim()); }
 let nlDraft=[];
 async function fridaySay(){
   const el=$('fr-input'); if(!el)return;
   const lines=String(el.value||'').split(/\n|[;；]/).map(x=>x.trim()).filter(Boolean);
-  if(!lines.length)return toast('무엇을 썼는지 한 줄로 적어 주세요');
-  let rows=lines.map(nlParseLine).filter(Boolean);
+  if(!lines.length)return toast('기록할 내용이나 궁금한 걸 적어 주세요');
+  // 질문이면 기록이 아니라 대화로 — 입력칸은 하나다
+  const qs=lines.filter(frIsQuestion);
+  if(qs.length===lines.length||(lines.length===1&&!nlAmount(lines[0])&&frIntent(lines[0]))){
+    el.value=''; el.style.height='';
+    return openAskModal(lines.join(' '));
+  }
+  if(qs.length)toast('질문은 따로 보내 주세요 — 기록만 먼저 읽을게요');
+  let rows=lines.filter(l=>!qs.includes(l)).map(nlParseLine).filter(Boolean);
   const miss=rows.filter(r=>!r.ok).map(r=>r.text);
   if(miss.length&&aiEnabled()){
     toast('FRIDAY 가 읽는 중…');
@@ -5074,10 +5093,12 @@ function fmtAI(text){
 }
 
 function aiEnabled(){ return !!(window.Sync && Sync.aiReady && Sync.aiReady()) || !!(S.settings&&S.settings.gemini); }
-async function gemini(prompt){
+/* opt: {json:true} 면 JSON 으로만 답하게, temperature 는 낮을수록 같은 답 (기본 0.4 — 돈 이야기는 들쭉날쭉하면 안 된다) */
+async function gemini(prompt,opt){
+  const o=opt||{};
   // 1) 클라우드 로그인 상태면 서버 함수(Edge Function) 우선 — 키 노출 없음, 모든 기기 공용
   if(window.Sync && Sync.aiReady && Sync.aiReady()){
-    try{ return (await Sync.callAI(prompt))||''; }
+    try{ return (await Sync.callAI(prompt,o))||''; }
     catch(e){
       // 서버 함수가 아직 없거나 실패 → 로컬 키가 있으면 폴백, 없으면 에러 전파
       if(!S.settings.gemini){ const err=new Error((e&&e.message)||'서버 AI를 불러오지 못했어요'); err.kind='server'; throw err; }
@@ -5085,16 +5106,21 @@ async function gemini(prompt){
   }
   // 2) 로컬 키로 직접 호출 (기존 방식 · 폴백)
   if(!S.settings.gemini){ const err=new Error('AI가 설정되지 않았어요 (설정에서 로그인 또는 키 입력)'); err.kind='config'; throw err; }
-  return geminiDirect(prompt);
+  return geminiDirect(prompt,o);
 }
-async function geminiDirect(prompt){
+async function geminiDirect(prompt,opt){
+  const data=await geminiDirectRaw(geminiBody({prompt,json:opt&&opt.json,temperature:opt&&opt.temperature}));
+  return (data.content&&data.content.parts||[]).filter(p=>p.text&&!p.thought).map(p=>p.text).join('');
+}
+/* 로컬 키로 Gemini 에 본문을 그대로 보낸다 — 서버 함수와 같은 {text,content} 모양으로 돌려준다 */
+async function geminiDirectRaw(body){
   let res;
   try{
     const c=(typeof AbortController!=='undefined')?new AbortController():null;
-    const t=c?setTimeout(()=>c.abort(),25000):null;
+    const t=c?setTimeout(()=>c.abort(),40000):null;
     res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(S.settings.gemini)}`,{
       method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({contents:[{parts:[{text:prompt}]}]}),
+      body:JSON.stringify(body),
       signal:c?c.signal:undefined
     });
     if(t)clearTimeout(t);
@@ -5109,7 +5135,8 @@ async function geminiDirect(prompt){
     const err=new Error(msg); err.kind='api'; throw err;
   }
   const data=await res.json();
-  return data.candidates?.[0]?.content?.parts?.map(p=>p.text||'').join('')||'';
+  const content=data.candidates?.[0]?.content||{role:'model',parts:[]};
+  return{v:2,content,text:(content.parts||[]).filter(p=>p.text&&!p.thought).map(p=>p.text).join('')};
 }
 // AI 실패 사유를 저장해 화면에 계속 표시 (조용한 실패 금지)
 function noteAIFail(e){
@@ -6929,40 +6956,330 @@ function addQuickFromTx(id){
   commit('빠른 입력에 추가했어요');
 }
 
-/* ═════════ AI에게 물어보기 (대화형) ═════════ */
+/* ═════════ FRIDAY 와 대화 — 앱의 계산을 그대로 쓰는 비서 ═════════
+ * 예전 '물어보기'는 요약 숫자 몇 개만 AI 에게 넘겨서, AI 가 카드값·할부·쓸 수 있는 돈을
+ * 짐작으로 말했다(화면 숫자와 다를 때도 있었다). 이제는
+ *   ① 앱이 바로 계산할 수 있는 질문은 AI 없이 계산으로 답하고 (frQuick)
+ *   ② 나머지는 AI 가 필요한 숫자를 **앱에 직접 물어서**(도구 호출) 답한다 (fridayAgent)
+ * 어느 쪽이든 숫자는 화면과 같은 함수에서 나온다. 답 아래에는 그 숫자가 있는 화면으로
+ * 가는 버튼을 붙인다 — 버튼은 어떤 도구를 썼는지로 정하고, AI 가 쓴 글에서 만들지 않는다. */
 let askBusy=false;
 const ASK_SUGGEST=[
-  '이번 달 왜 이렇게 많이 썼어?',
-  '다음 달에 뭘 줄이는 게 제일 효과적이야?',
-  '지금 사고 싶은 거 사도 될까?',
-  '내 카드 제대로 쓰고 있어?',
-  '목표까지 얼마나 걸려?'
+  '다음 카드값 얼마야?',
+  '이번 달 얼마 더 쓸 수 있어?',
+  '할부 언제 끝나?',
+  '이번 달 어디에 많이 썼어?',
+  '고정비 얼마 나가?',
+  '다음 달에 뭘 줄이면 좋을까?'
 ];
+const won=n=>fmt(Math.round(n||0));
+const txPay=t=>t.payKind==='card'?((cardById(t.payId)||{}).name||'카드'):t.payKind==='account'?((accById(t.payId)||{}).name||'통장'):'현금';
+const isYMD=s=>/^\d{4}-\d{2}-\d{2}$/.test(String(s||''));
+
+/* ── 도구: AI 가 부를 수 있는 앱 계산. 사람이 읽는 한국어 키로 돌려준다 ── */
+function frCardBills(name){
+  const q=String(name||'').replace(/\s+/g,'').toLowerCase();
+  const cards=S.cards.filter(c=>!q||c.name.replace(/\s+/g,'').toLowerCase().includes(q)||q.includes(c.name.replace(/\s+/g,'').toLowerCase()));
+  const cur=thisYM();
+  return (cards.length?cards:S.cards).map(c=>{
+    const o={카드:c.name,종류:c.type==='credit'?'신용':'체크',이번달사용:Math.round(cardMonthSpend(c.id,cur))};
+    if(c.type!=='credit'){
+      const left=checkFixedLeft(c);
+      o.결제방식='쓰면 바로 통장에서 빠짐'; o.출금통장=(accById(c.accountId)||{}).name||'';
+      if(left.length)o.이번달남은고정비=left.map(f=>({이름:f.name,날짜:domDate(f.day,cur),금액:+f.amount||0}));
+      return o;
+    }
+    const nb=nextBillOf(c), np=ymOf(nb.date), after=nextYM(np);
+    const nxt=cardPayOn(c,after,2);
+    o.출금통장=(accById(c.accountId)||{}).name||'';
+    o.이번결제={날짜:nb.date,금액:Math.round(nb.net),구성:billParts(nb,0).map(x=>`${x.n} ${x.v}`).join(', ')||'없음'};
+    o.그다음결제={날짜:domDate(c.payDay||1,after),금액:Math.round(nxt.v),추정:true,구성:nxt.parts.map(x=>`${x.n} ${x.v}`).join(', ')};
+    const ii=cardInstInfo(c); if(ii.n)o.할부={건수:ii.n,남은금액:Math.round(ii.left),이번달회차:Math.round(ii.monthly)};
+    const a=accById(c.accountId); if(a&&accKRW(a)<nb.net)o.경고=`출금통장 잔액이 ${won(nb.net-accKRW(a))} 모자람`;
+    return o;
+  });
+}
+function frInstallments(){
+  const out=[];
+  S.tx.forEach(t=>{
+    if(t.type!=='expense'||t.payKind!=='card'||(t.months||1)<=1)return;
+    const n=t.months, paid=t.paidPortions||0; if(paid>=n)return;
+    const c=cardById(t.payId); if(!c)return;
+    let left=0; for(let k=paid;k<n;k++)left+=portionAmt(t,k);
+    const start=ymOf(t.date);
+    out.push({이름:t.memo||t.cat,카드:c.name,총액:t.amount,개월:n,낸회차:paid,남은회차:n-paid,월납:portionAmt(t,Math.max(paid,0)),
+      남은금액:left,마지막결제:domDate(c.payDay||1,ymAdd(start,n))});
+  });
+  return out.sort((a,b)=>a.마지막결제.localeCompare(b.마지막결제));
+}
+function frOverview(){
+  const s=safeSpend(), M=thisYM(), t=totals(M);
+  const o={오늘:todayStr(),이번달:{수입:t.inc,지출:t.exp}};
+  if(s.ok)o.쓸수있는돈={금액:s.usable,기준:`${s.hz.name} ${s.hz.date}까지`,남은일수:s.days,하루가능액:s.perDay,
+    설명:'입출금 잔액 + 그때까지 들어올 돈 − 빠질 돈(카드값·고정비·적금)'+(s.buffer?` − 비상금 ${s.buffer}`:'')};
+  else o.쓸수있는돈='입출금 통장이 없어 계산 못 함';
+  o.통장=S.accounts.map(a=>({이름:a.name,종류:(ACC_META[a.type]||{}).label||a.type,잔액:Math.round(accKRW(a))}));
+  o.순자산=Math.round(netAssets());
+  try{const bp=budgetPace(M); if(bp)o.예산={총액:bp.total,사용:bp.spent,월말예상:bp.predicted,하루가능액:bp.dailyLeft};}catch(e){}
+  return o;
+}
+function frUpcoming(){
+  const s=safeSpend(), o={};
+  if(s.ok)o.다음수입까지={기준:`${s.hz.name} ${s.hz.date}`,시작잔액:s.start,들어올돈:s.plus,빠질돈:s.minus,쓸수있는돈:s.usable,
+    일정:s.items.map(x=>({날짜:x.d,이름:x.n,금액:x.t==='in'?x.v:-x.v,추정:!!x.est}))};
+  try{const p=cashflowCached(); o.앞으로45일={최저잔액:p.lowest?{날짜:p.lowest.d,금액:p.lowest.bal}:null,
+    부족위험:p.risk?{날짜:p.risk.d,모자란돈:p.risk.short}:'없음'};}catch(e){}
+  return o;
+}
+function frTxRange(a){
+  const today=todayStr();
+  let from=isYMD(a.from)?a.from:'', to=isYMD(a.to)?a.to:'';
+  if(!from&&!to){from=thisYM()+'-01';to=today;}
+  return{from:from||'0000-01-01',to:to||'9999-12-31'};
+}
+function frTxFilter(a){
+  const {from,to}=frTxRange(a||{}), q=String(a&&a.query||'').trim().toLowerCase();
+  const type=a&&a.type==='income'?'income':(a&&a.type==='all'?'':'expense');
+  const cat=String(a&&a.cat||''), pay=String(a&&a.pay||'').replace(/\s+/g,'').toLowerCase();
+  return S.tx.filter(t=>t.date>=from&&t.date<=to&&(!type||t.type===type)
+    &&(!cat||t.cat===cat)
+    &&(!q||String(t.memo||'').toLowerCase().includes(q)||String(t.cat||'').toLowerCase().includes(q))
+    &&(!pay||txPay(t).replace(/\s+/g,'').toLowerCase().includes(pay)));
+}
+function frSearchTx(a){
+  const list=frTxFilter(a).sort((x,y)=>y.date.localeCompare(x.date));
+  const lim=Math.max(1,Math.min(50,+(a&&a.limit)||20)), r=frTxRange(a||{});
+  return{기간:`${r.from} ~ ${r.to}`,건수:list.length,합계:list.reduce((s,t)=>s+t.amount,0),
+    목록:list.slice(0,lim).map(t=>({날짜:t.date,금액:t.amount,가맹점:t.memo||'',카테고리:t.cat,결제:txPay(t)+((t.months||1)>1?` ${t.months}개월`:'')})),
+    ...(list.length>lim?{생략:list.length-lim}:{})};
+}
+function frSummary(a){
+  const by=['cat','memo','pay','month'].includes(a&&a.by)?a.by:'cat';
+  const key=t=>by==='cat'?t.cat:by==='memo'?(t.memo||'(메모 없음)'):by==='pay'?txPay(t):ymOf(t.date);
+  const g={}; const list=frTxFilter(a);
+  list.forEach(t=>{const k=key(t); g[k]=g[k]||{건수:0,금액:0}; g[k].건수++; g[k].금액+=t.amount;});
+  const rows=Object.entries(g).map(([k,v])=>({항목:k,...v}));
+  rows.sort(by==='month'?(x,y)=>x.항목.localeCompare(y.항목):(x,y)=>y.금액-x.금액);
+  const r=frTxRange(a||{});
+  return{기간:`${r.from} ~ ${r.to}`,기준:{cat:'카테고리',memo:'가맹점',pay:'결제수단',month:'월'}[by],
+    합계:list.reduce((s,t)=>s+t.amount,0),항목:rows.slice(0,15)};
+}
+function frFixed(){
+  return (S.fixed||[]).filter(f=>f.active!==false).map(f=>{
+    const o={이름:f.name,구분:(f.kind||'expense')==='income'?'수입':'지출',금액:+f.amount||0,매달:f.day+'일'};
+    if(f.vary)o.금액='매달 다름 (평균 '+(+f.amount||0)+')';
+    o.결제=f.payKind==='card'?((cardById(f.payId)||{}).name||'카드'):f.payKind==='account'?((accById(f.payId)||{}).name||'통장'):'미정';
+    const nd=fixedNextDate(f); if(nd)o.다음기록=nd;
+    if(f.to)o.종료=f.to;
+    const bd=fixedBillDisc(f,thisYM()); if(bd>0)o.청구할인=bd;
+    return o;
+  });
+}
+function frBuy(a){
+  const r=buyCheck(a&&a.amount,a&&a.months);
+  if(!r.valid)return{오류:'금액이 필요해요'};
+  if(!r.ok)return{오류:'입출금 통장이 없어 계산 못 함'};
+  return{금액:r.amt,할부:r.m,이번기간에나가는돈:r.first,사기전쓸수있는돈:r.before,산뒤쓸수있는돈:r.after,
+    기준:`${r.hz.name} ${r.hz.date}`,산뒤하루가능액:r.perDay,...(r.budgetAfter!==null?{산뒤예산잔액:r.budgetAfter}:{})};
+}
+function frGoals(){
+  const o={};
+  o.저축목표=(S.goals||[]).map(g=>({이름:g.name,목표:g.target,모은돈:Math.round(g.saved||0),기한:g.due||'미정'}));
+  try{const bp=budgetPace(thisYM()); o.예산=bp?{총액:bp.total,사용:bp.spent,진행률:Math.round(bp.pct)+'%',월말예상:bp.predicted,하루가능액:bp.dailyLeft}:'설정 안 함';}catch(e){}
+  o.카드실적=S.cards.filter(c=>(c.tiers||[]).length).map(c=>{const p=perfSpend(c,thisYM()),t=Math.min(...c.tiers);return{카드:c.name,실적:p,기준:t,부족:Math.max(0,t-p)};});
+  return o;
+}
+const GO_CARDS={label:'카드 결제 보기',js:"closeModal();switchView('cards');setCardView('bill')"};
+const GO_SAFE={label:'쓸 수 있는 돈',js:'openSafeModal()'};
+const FR_TOOLS={
+  overview:{d:'지금 상태 요약: 쓸 수 있는 돈(다음 수입일까지), 통장별 잔액, 이번 달 수입·지출, 예산',run:frOverview,go:GO_SAFE},
+  card_bills:{d:'카드별 이번 결제일·결제액(구성: 일시불/할부/고정비/청구할인), 그다음 결제 추정액, 이번 달 사용액, 할부 잔액',
+    p:{card:{type:'string',description:'카드 이름 일부 (비우면 전체)'}},run:a=>frCardBills(a&&a.card),go:GO_CARDS},
+  installments:{d:'남아 있는 할부 목록: 월납, 남은 회차·금액, 마지막 결제일',run:frInstallments,go:GO_CARDS},
+  upcoming:{d:'다음 수입일까지 들어오고 나갈 돈의 날짜별 일정과 앞으로 45일 최저 잔액·부족 위험',run:frUpcoming,go:GO_SAFE},
+  search_tx:{d:'거래 내역 검색. 기간을 비우면 이번 달',p:{query:{type:'string',description:'가맹점·메모·카테고리 검색어'},
+    from:{type:'string',description:'YYYY-MM-DD'},to:{type:'string',description:'YYYY-MM-DD'},
+    type:{type:'string',enum:['expense','income','all']},cat:{type:'string',description:'정확한 카테고리 이름'},
+    pay:{type:'string',description:'카드·통장 이름 일부 또는 현금'},limit:{type:'integer'}},run:frSearchTx},
+  spending_summary:{d:'기간별 지출(또는 수입) 합계를 카테고리·가맹점·결제수단·월별로 묶기. 기간을 비우면 이번 달',
+    p:{by:{type:'string',enum:['cat','memo','pay','month']},from:{type:'string',description:'YYYY-MM-DD'},to:{type:'string',description:'YYYY-MM-DD'},
+    type:{type:'string',enum:['expense','income']}},run:frSummary},
+  fixed_items:{d:'매달 고정 수입·고정비·구독 목록 (금액, 날짜, 결제수단, 다음 기록일, 청구할인)',run:frFixed,go:{label:'고정비 보기',js:"closeModal();switchView('assets')"}},
+  buy_check:{d:'이 금액을 쓰면(사면) 다음 수입일까지 쓸 수 있는 돈이 어떻게 되는지',p:{amount:{type:'integer',description:'원'},months:{type:'integer',description:'할부 개월, 일시불은 1'}},
+    req:['amount'],run:frBuy,go:{label:'사도 될까 계산기',js:'openBuyModal()'}},
+  goals_budget:{d:'저축 목표, 이번 달 예산 진행, 카드 실적 달성 현황',run:frGoals,go:{label:'예산 보기',js:'openBudgetModal()'}},
+};
+function frDecls(){
+  return Object.entries(FR_TOOLS).map(([name,t])=>{
+    const d={name,description:t.d};
+    if(t.p)d.parameters={type:'object',properties:t.p,...(t.req?{required:t.req}:{})};
+    return d;
+  });
+}
+function frRun(name,args){
+  const t=FR_TOOLS[name]; if(!t)return{오류:'없는 도구: '+name};
+  try{ return t.run(args||{}); }catch(e){ return{오류:String(e&&e.message||e)}; }
+}
+
+/* ── ① 계산으로 바로 답하는 질문 ──
+ * 짧고 뜻이 분명한 질문만. '왜·어떻게·줄이려면' 같은 조언 질문은 AI 몫이다. */
+const FR_ADVICE=/왜|어떻게|방법|줄이|추천|조언|분석|비교|괜찮|좋을까|할까|전략|팁/;
+function frIntent(q){
+  const t=String(q||'').replace(/\s+/g,' ').trim();
+  if(!t||t.length>30||FR_ADVICE.test(t))return null;
+  if(/할부/.test(t))return'inst';
+  if(/카드\s*값|카드\s*대금|결제\s*(액|금액|예정|될|할|얼마)|카드.*(얼마|결제)/.test(t))return'card';
+  if(/쓸\s*수\s*있|더\s*써|써도|여유|하루에|남았|남은\s*돈/.test(t))return'safe';
+  if(/고정비|구독|매달\s*나가/.test(t))return'fixed';
+  if(/잔액|통장/.test(t))return'acc';
+  if(/(어디|뭐|무엇)에.*(썼|많이|나갔)|얼마\s*(썼|나갔)|지출.*얼마|소비.*얼마/.test(t))return'spent';
+  return null;
+}
+function frQuick(q){
+  const it=frIntent(q); if(!it)return null;
+  const lines=[]; let acts=[];
+  if(it==='card'){
+    const cr=S.cards.filter(c=>c.type==='credit');
+    if(!S.cards.length)return{text:'등록된 카드가 없어요. 카드를 등록하면 결제일과 금액을 계산해 드려요.',acts:[{label:'카드 추가',js:"closeModal();openCardModal()"}]};
+    const bills=frCardBills(cr.length===1?'':String(q));
+    bills.forEach(b=>{
+      if(b.종류!=='신용'){lines.push(`- ${b.카드}: 체크카드라 쓰면 바로 빠져요 (이번 달 ${won(b.이번달사용)})`);return;}
+      lines.push(`- ${b.카드}: ${mdLabel(b.이번결제.날짜)} 결제 ${won(b.이번결제.금액)}${b.이번결제.구성!=='없음'?` (${b.이번결제.구성.replace(/ (-?\d+)/g,(m,v)=>' '+fmtK(+v))})`:''}`);
+      lines.push(`- 그다음 ${mdLabel(b.그다음결제.날짜)}엔 약 ${won(b.그다음결제.금액)} 예상`);
+      if(b.경고)lines.push(`- ⚠️ ${b.경고}`);
+    });
+    const tot=bills.filter(b=>b.종류==='신용').reduce((s,b)=>s+b.이번결제.금액,0);
+    return{text:(bills.filter(b=>b.종류==='신용').length>1?`다음 결제일까지 카드값은 모두 ${won(tot)}이에요.\n`:'')+lines.join('\n'),acts:[GO_CARDS]};
+  }
+  if(it==='inst'){
+    const L=frInstallments();
+    if(!L.length)return{text:'남아 있는 할부가 없어요.',acts:[]};
+    const tot=L.reduce((s,x)=>s+x.남은금액,0);
+    return{text:`할부가 ${L.length}건, 남은 돈은 ${won(tot)}이에요.\n`+L.map(x=>`- ${x.이름} (${x.카드}): 매달 ${won(x.월납)} · ${x.남은회차}회 남음 → ${x.마지막결제.slice(0,4)}년 ${+x.마지막결제.slice(5,7)}월 ${+x.마지막결제.slice(8)}일 결제가 마지막`).join('\n'),acts:[GO_CARDS]};
+  }
+  if(it==='safe'){
+    const s=safeSpend();
+    if(!s.ok)return{text:'입출금 통장을 등록하면 쓸 수 있는 돈을 계산해 드려요.',acts:[]};
+    const big=s.items.filter(x=>x.t!=='in').sort((a,b)=>b.v-a.v).slice(0,3);
+    return{text:`${s.hz.name}(${mdLabel(s.hz.date)})까지 쓸 수 있는 돈은 ${won(s.usable)}이에요.${s.usable>0?` ${s.days}일 남아서 하루 ${won(s.perDay)} 꼴이에요.`:' 예정된 지출이 잔액보다 많아요.'}\n`
+      +(big.length?`그때까지 빠질 큰 돈:\n`+big.map(x=>`- ${mdLabel(x.d)} ${x.n} ${won(x.v)}${x.est?' (예상)':''}`).join('\n'):''),acts:[GO_SAFE]};
+  }
+  if(it==='fixed'){
+    const F=(S.fixed||[]).filter(f=>f.active!==false&&(f.kind||'expense')!=='income');
+    if(!F.length)return{text:'등록된 고정비가 없어요.',acts:[FR_TOOLS.fixed_items.go]};
+    const tot=F.reduce((s,f)=>s+(+f.amount||0),0);
+    return{text:`고정비는 매달 ${F.length}건, 모두 ${won(tot)}이에요.\n`+F.slice().sort((a,b)=>(+b.amount||0)-(+a.amount||0)).slice(0,8)
+      .map(f=>`- ${f.name} ${won(f.amount)} · 매달 ${f.day}일`).join('\n')+(F.length>8?`\n- 그 밖에 ${F.length-8}건`:''),acts:[FR_TOOLS.fixed_items.go]};
+  }
+  if(it==='acc'){
+    if(!S.accounts.length)return{text:'등록된 통장이 없어요.',acts:[]};
+    const chk=S.accounts.filter(a=>a.type==='checking').reduce((s,a)=>s+accKRW(a),0);
+    return{text:`입출금 통장에 모두 ${won(chk)} 있어요.\n`+S.accounts.map(a=>`- ${a.name} ${won(accKRW(a))}`).join('\n'),acts:[{label:'자산 보기',js:"closeModal();switchView('assets')"}]};
+  }
+  if(it==='spent'){
+    const M=thisYM(), t=totals(M), top=catSums(M).slice(0,4);
+    if(!t.exp)return{text:'이번 달 지출 기록이 아직 없어요.',acts:[]};
+    return{text:`이번 달 지출은 ${won(t.exp)}이에요.\n`+top.map(([c,v])=>`- ${c} ${won(v)} (${Math.round(v/t.exp*100)}%)`).join('\n'),acts:[{label:'리포트 보기',js:"closeModal();switchView('report')"}]};
+  }
+  return null;
+}
+
+/* ── ② AI — 필요한 숫자를 앱에 물어보며 답한다 ── */
+const FR_SYSTEM=`너는 FRIDAY — 이 사용자의 가계부 앱 안에 사는 개인 재무 비서야.
+규칙:
+- 금액·날짜는 반드시 도구 결과나 [지금 상태]에 있는 숫자만 써. 짐작하거나 계산을 바꾸지 마. 필요한 숫자가 없으면 도구를 불러.
+- 카드값은 card_bills, 할부는 installments, 쓸 수 있는 돈·앞으로의 일정은 overview/upcoming, 특정 지출은 search_tx/spending_summary, 살까 말까는 buy_check 를 써.
+- 신용카드는 이번 달에 쓴 돈이 다음 달 결제일에 나가. 도구가 준 결제일과 금액을 그대로 말해.
+- 답은 한국어 존댓말, 친근하지만 짧게(3~6문장). 핵심 숫자를 먼저. 나열은 '- ' 목록. 마크다운 강조(**, ##) 금지.
+- 마지막에 지금 바로 할 수 있는 행동 하나를 제안해. 데이터가 없어서 모르면 모른다고 말해.`;
+function frSnapshot(){
+  const o=frOverview();
+  const cr=S.cards.filter(c=>c.type==='credit');
+  if(cr.length)o.다음카드결제=cr.map(c=>{const nb=nextBillOf(c);return{카드:c.name,날짜:nb.date,금액:Math.round(nb.net)};});
+  return o;
+}
+/* 서버(또는 로컬 키)에 대화 한 턴을 보낸다.
+ * 새 서버는 {v:2,text,content} 로 도구 호출까지 돌려준다. 예전 서버는 prompt 만 읽으므로
+ * 같은 질문을 한 덩어리 prompt 로도 함께 보내 둔다 — 그러면 예전 서버에서도 (도구 없이) 답은 온다. */
+async function geminiChat(req){
+  const norm=d=>{
+    const content=(d&&d.content)||{role:'model',parts:[{text:(d&&d.text)||''}]};
+    const parts=content.parts||[];
+    return{v:d&&d.v||1,content,text:parts.filter(p=>p.text&&!p.thought).map(p=>p.text).join('')||(d&&d.text)||'',
+      calls:parts.filter(p=>p.functionCall).map(p=>p.functionCall)};
+  };
+  if(window.Sync&&Sync.aiReady&&Sync.aiReady()&&Sync.callAIRaw){
+    try{ return norm(await Sync.callAIRaw(req)); }
+    catch(e){ if(!S.settings.gemini){const err=new Error((e&&e.message)||'서버 AI를 불러오지 못했어요'); err.kind='server'; throw err;} }
+  }
+  if(!S.settings.gemini){const err=new Error('AI가 설정되지 않았어요 (설정에서 로그인 또는 키 입력)'); err.kind='config'; throw err;}
+  return norm(await geminiDirectRaw(geminiBody(req)));
+}
+/* Gemini 요청 본문 — 서버 함수도 같은 모양으로 만든다 */
+function geminiBody(req){
+  const body={contents:req.contents||[{role:'user',parts:[{text:req.prompt||''}]}]};
+  if(req.system)body.systemInstruction={parts:[{text:req.system}]};
+  if(req.tools&&req.tools.length)body.tools=[{functionDeclarations:req.tools}];
+  const gc={temperature:typeof req.temperature==='number'?req.temperature:0.4};
+  if(req.json)gc.responseMimeType='application/json';
+  body.generationConfig=gc;
+  return body;
+}
+async function fridayAgent(q,hist){
+  const flat=`${FR_SYSTEM}\n${AI_FORMAT}\n${hist.length?`\n[이전 대화]\n${hist.map(m=>`${m.role==='user'?'나':'FRIDAY'}: ${m.text}`).join('\n')}\n`:''}\n[지금 상태]\n${JSON.stringify(frSnapshot())}\n\n[질문] ${q}`;
+  const contents=hist.map(m=>({role:m.role==='user'?'user':'model',parts:[{text:m.text}]}));
+  contents.push({role:'user',parts:[{text:`[지금 상태]\n${JSON.stringify(frSnapshot())}\n\n[질문] ${q}`}]});
+  const used=[];
+  for(let round=0;round<5;round++){
+    const r=await geminiChat({prompt:flat.slice(-11500),system:FR_SYSTEM,contents,tools:frDecls(),temperature:0.3});
+    if(!r.calls.length)return{text:r.text,used};
+    contents.push(r.content);
+    contents.push({role:'user',parts:r.calls.map(c=>{
+      if(!used.includes(c.name))used.push(c.name);
+      return{functionResponse:{name:c.name,response:{result:frRun(c.name,c.args)}}};
+    })});
+  }
+  // 도구만 계속 부르면 — 지금까지 모은 걸로 답하라고 한 번 더
+  const r=await geminiChat({prompt:flat.slice(-11500),system:FR_SYSTEM,contents:contents.concat([{role:'user',parts:[{text:'지금까지 받은 결과로 답해 줘.'}]}]),temperature:0.3});
+  return{text:r.text,used};
+}
+function frActsFor(used){
+  const out=[]; used.forEach(n=>{const g=FR_TOOLS[n]&&FR_TOOLS[n].go; if(g&&!out.some(x=>x.label===g.label))out.push(g);});
+  return out.slice(0,2);
+}
+
+/* ── 대화창 ── */
 function openAskModal(preset){
-  if(!aiEnabled()){ toast('설정에서 클라우드 로그인 또는 Gemini 키를 넣어주세요'); return openSettings(); }
   const log=S.askLog||[];
-  openModal(`${sheetHead('AI에게 물어보기')}
+  const ai=aiEnabled();
+  openModal(`${sheetHead('FRIDAY')}
     <div id="ask-log" style="max-height:46vh;overflow-y:auto;margin-bottom:12px">
       ${log.length?log.map(m=>askBubble(m)).join(''):`<div class="tiny" style="text-align:center;padding:14px 0">
-        내 가계부 데이터를 바탕으로 답해드려요.<br>목표·예산·카드 혜택까지 같이 보고 판단해요.</div>`}
+        카드값·쓸 수 있는 돈·할부는 앱 계산으로 바로 답해요.<br>${ai?'그 밖의 질문은 AI 가 내 가계부를 직접 찾아보고 답해요.':'AI 를 연결하면(설정) 자유로운 질문에도 답해요.'}</div>`}
     </div>
     <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">
-      ${ASK_SUGGEST.map(q=>`<button class="btn ghost sm" onclick="askAI('${esc(q).replace(/'/g,"\\'")}')">${esc(q)}</button>`).join('')}
+      ${ASK_SUGGEST.filter(q=>ai||frIntent(q)).map(q=>`<button class="btn ghost sm" onclick="askAI('${esc(q).replace(/'/g,"\\'")}')">${esc(q)}</button>`).join('')}
     </div>
     <div class="row" style="gap:8px">
-      <input id="ask-input" placeholder="자유롭게 물어보세요" style="flex:1" onkeydown="if(event.key==='Enter')askAI()">
+      <input id="ask-input" placeholder="무엇이든 물어보세요" style="flex:1" onkeydown="if(event.key==='Enter'&&!event.isComposing)askAI()">
       <button class="btn primary" id="ask-send" onclick="askAI()">묻기</button>
     </div>
     ${log.length?`<button class="btn ghost sm block" style="margin-top:8px" onclick="clearAsk()">대화 지우기</button>`:''}`);
+  const el=$('ask-log'); if(el)el.scrollTop=el.scrollHeight;
   if(preset)askAI(preset);
 }
 function askBubble(m){
-  return m.role==='user'
-    ? `<div style="text-align:right;margin-bottom:8px"><span style="display:inline-block;background:var(--accent-soft);color:var(--accent-deep);padding:8px 12px;border-radius:14px 14px 4px 14px;font-size:.87rem;max-width:85%;text-align:left">${esc(m.text)}</span></div>`
-    : `<div style="margin-bottom:12px"><span style="display:inline-block;background:var(--surface);border:1px solid var(--line);padding:11px 13px;border-radius:14px 14px 14px 4px;font-size:.87rem;line-height:1.6;max-width:92%">${m.text==='…'?'…':fmtAI(m.text)}</span></div>`;
+  if(m.role==='user')return `<div style="text-align:right;margin-bottom:8px"><span style="display:inline-block;background:var(--accent-soft);color:var(--accent-deep);padding:8px 12px;border-radius:14px 14px 4px 14px;font-size:.87rem;max-width:85%;text-align:left">${esc(m.text)}</span></div>`;
+  // 버튼은 우리가 만든 목록(FR_TOOLS·frQuick)에 있는 것만 — 저장된 기록이 바뀌어도 임의 코드를 돌리지 않는다
+  const known=[GO_CARDS,GO_SAFE,...Object.values(FR_TOOLS).map(t=>t.go).filter(Boolean),
+    {js:"closeModal();switchView('assets')"},{js:"closeModal();switchView('report')"},{js:"closeModal();openCardModal()"}].map(x=>x.js);
+  const acts=(m.acts||[]).filter(a=>a&&known.includes(a.js));
+  return `<div style="margin-bottom:12px"><span class="ask-ai" style="display:inline-block;background:var(--surface);border:1px solid var(--line);padding:11px 13px;border-radius:14px 14px 14px 4px;font-size:.87rem;line-height:1.6;max-width:92%">${m.text==='…'?'…':fmtAI(m.text)}
+    ${m.src?`<div class="tiny" style="margin-top:2px">${m.src==='rule'?'앱 계산':'AI · 앱 데이터 확인'}</div>`:''}
+    ${acts.length?`<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">${acts.map(a=>`<button class="btn soft sm" onclick="${esc(a.js)}">${esc(a.label)}</button>`).join('')}</div>`:''}</span></div>`;
 }
-function pushAsk(role,text){
-  S.askLog=(S.askLog||[]).concat([{role,text}]).slice(-12);   // 최근 6쌍만 보관
+function pushAsk(role,text,extra){
+  S.askLog=(S.askLog||[]).concat([Object.assign({role,text},extra||{})]).slice(-20);   // 최근 10쌍만 보관
   save();
   const el=$('ask-log');
   if(el){ el.innerHTML=S.askLog.map(m=>askBubble(m)).join(''); el.scrollTop=el.scrollHeight; }
@@ -6971,23 +7288,23 @@ async function askAI(preset){
   if(askBusy)return;
   const q=(preset||val('ask-input')||'').trim();
   if(!q)return toast('질문을 입력해주세요');
+  if(!$('ask-log'))openAskModal();
   const inp=$('ask-input'); if(inp)inp.value='';
+  const hist=(S.askLog||[]).filter(m=>m.text&&m.text!=='…').slice(-6).map(m=>({role:m.role,text:m.text}));
   pushAsk('user',q);
+  const quick=frQuick(q);
+  if(quick){ pushAsk('ai',quick.text,{acts:quick.acts,src:'rule'}); return; }
+  if(!aiEnabled()){
+    pushAsk('ai','이 질문은 AI 가 있어야 답할 수 있어요. 설정에서 클라우드 로그인(또는 Gemini 키)을 하면 FRIDAY 가 내 가계부를 찾아보고 답해요.\n\n지금은 카드값·쓸 수 있는 돈·할부·고정비·이번 달 지출·통장 잔액은 바로 답할 수 있어요.');
+    return;
+  }
   askBusy=true;
-  const btn=$('ask-send'); if(btn){btn.disabled=true;btn.textContent='생각 중…'}
+  const btn=$('ask-send'); if(btn){btn.disabled=true;btn.textContent='찾아보는 중…'}
   pushAsk('ai','…');
   try{
-    // 최근 대화를 함께 넘겨 맥락 유지
-    const hist=(S.askLog||[]).slice(0,-2).slice(-6)
-      .map(m=>`${m.role==='user'?'나':'코치'}: ${m.text}`).join('\n');
-    const prompt=`${AI_PERSONA}
-아래 내 재무 데이터를 근거로 질문에 답해. 3~5문장.\n${AI_FORMAT}
-숫자를 인용하고, 마지막엔 바로 할 수 있는 행동 1가지를 제안해.
-${hist?`\n[이전 대화]\n${hist}\n`:''}
-[질문] ${q}${aiCtx()}`;
-    const out=(await gemini(prompt)).trim();
-    S.askLog.pop();                                   // '…' 제거
-    pushAsk('ai',out||'답을 만들지 못했어요. 다시 물어봐주세요.');
+    const r=await fridayAgent(q,hist);
+    S.askLog.pop();
+    pushAsk('ai',(r.text||'').replace(/\*\*|##/g,'').trim()||'답을 만들지 못했어요. 다시 물어봐주세요.',{acts:frActsFor(r.used),src:'ai'});
     clearAIFail();
   }catch(e){
     S.askLog.pop();
