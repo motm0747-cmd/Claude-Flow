@@ -113,7 +113,9 @@
 
 /* ══════════ 바탕 ══════════ */
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
-html{font-size:16px;-webkit-text-size-adjust:100%}
+html{font-size:16px;-webkit-text-size-adjust:100%;touch-action:manipulation}
+/* 버튼·입력은 더블탭 확대를 기다리지 않고 바로 반응한다 */
+button,a,input,select,textarea,label,[onclick]{touch-action:manipulation}
 body{
   font-family:'Pretendard Variable',Pretendard,-apple-system,BlinkMacSystemFont,system-ui,'Apple SD Gothic Neo',sans-serif;
   background:var(--bg); color:var(--ink); line-height:1.5;
@@ -459,14 +461,16 @@ input[type=date]{max-width:100%}
   border-top:1px solid var(--line);display:flex;gap:8px;z-index:3}
 
 /* ── 모달 ── */
-.overlay{position:fixed;inset:0;background:rgba(10,20,36,.45);display:none;align-items:flex-end;
-  justify-content:center;z-index:50;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
-  animation:fade .2s ease}
+/* 배경 흐림(backdrop-filter)은 아이폰에서 시트가 올라오는 동안 화면 전체를 매 프레임 다시 흐리게 해서
+   애니메이션이 끊겼다 — 흐림 없이 어둡게만 */
+.overlay{position:fixed;inset:0;background:rgba(10,20,36,.52);display:none;align-items:flex-end;
+  justify-content:center;z-index:50;animation:fade .2s ease}
 @keyframes fade{from{opacity:0}to{opacity:1}}
 .overlay.open{display:flex}
 .sheet{background:var(--bg);width:100%;max-width:540px;border-radius:var(--r-xl) var(--r-xl) 0 0;
   padding:10px 18px calc(22px + env(safe-area-inset-bottom));max-height:90vh;overflow-y:auto;
-  box-shadow:var(--e3);animation:up .32s var(--ease)}
+  overscroll-behavior:contain;-webkit-overflow-scrolling:touch;
+  box-shadow:var(--e3);animation:up .32s var(--ease);will-change:transform}
 /* 시트 상단 손잡이 — 끌어내릴 수 있다는 신호 */
 .sheet::before{content:'';display:block;width:38px;height:4px;border-radius:var(--r-full);
   background:var(--line2);margin:0 auto 14px;flex-shrink:0}
@@ -478,9 +482,9 @@ input[type=date]{max-width:100%}
 
 /* ── 탭바 · FAB ── */
 .tabbar{position:fixed;bottom:0;left:0;right:0;z-index:40;
-  background:var(--bg);                                   /* color-mix 미지원 브라우저용 */
-  background:color-mix(in srgb,var(--bg) 88%,transparent);
-  backdrop-filter:blur(18px) saturate(1.4);-webkit-backdrop-filter:blur(18px) saturate(1.4);
+  /* 반투명 흐림(backdrop-filter)을 뺐다 — 아이폰은 스크롤하는 동안 탭바 뒤 내용을 매 프레임 다시
+     흐리게 해서 프레임이 떨어졌다. 불투명 배경 + 자체 레이어로 스크롤과 따로 그린다 */
+  background:var(--bg);transform:translateZ(0);
   border-top:1px solid var(--line)}
 .tabbar .inner{max-width:540px;margin:0 auto;display:flex;padding:6px 8px calc(6px + env(safe-area-inset-bottom))}
 .tabbar button{flex:1;border:none;background:transparent;font-family:inherit;cursor:pointer;padding:4px 0 3px;
@@ -905,7 +909,7 @@ input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;bac
 
 <script>
 /* ═════════ 데이터 & 저장 ═════════ */
-const APP_BUILD='20270102-fridaychat';
+const APP_BUILD='20270102-smooth';
 const KEY='claudeflow_v1';
 const BROKEN_KEY='claudeflow_broken';   // 읽지 못한 원본을 옮겨 두는 곳(복구용)
 const store={
@@ -1341,8 +1345,17 @@ function billedDiscount(card){
   return d;
 }
 let _discCache={},_discVer='';
-function _discInvalidate(){_discCache={};_discVer='';_mcCache={};_mcVer='';_mtCache={};_mtVer=''}
-function _discStamp(){return S.tx.length+'|'+S.cards.length+'|'+JSON.stringify(S.tx.map(t=>t.paidPortions||0)).length
+function _discInvalidate(){_discCache={};_discVer='';_mcCache={};_mcVer='';_mtCache={};_mtVer='';_stampMemo=null}
+/* 캐시가 아직 맞는지 보는 도장. 한 화면을 그리는 동안 수백 번 불리는데 매번 전체 기록을 훑으면
+   그 자체가 느려진다 — 같은 작업(동기 실행) 안에서는 한 번만 만들고, 작업이 끝나면 버린다 */
+let _stampMemo=null;
+function _discStamp(){
+  if(_stampMemo!==null)return _stampMemo;
+  _stampMemo=_discStampRaw();
+  queueMicrotask(()=>{_stampMemo=null});
+  return _stampMemo;
+}
+function _discStampRaw(){return S.tx.length+'|'+S.cards.length+'|'+JSON.stringify(S.tx.map(t=>t.paidPortions||0)).length
   +'|'+S.cards.reduce((s,c)=>s+openPending(c),0)}
 function accruedDiscount(ym){
   const M=ym||thisYM(), v=_discStamp();
@@ -1388,7 +1401,13 @@ function installRemain(card){ // 아직 청구되지 않은 미래 할부 잔여
 const ymAdd=(ym,k)=>{const[y,m]=ym.split('-').map(Number);const d=new Date(y,m-1+k,1);return`${d.getFullYear()}-${pad(d.getMonth()+1)}`};
 /* P월 결제일에 나가는 돈. first=true 면 그 전 달까지의 안 낸 회차 전부(밀린 것 포함)와
    앱 쓰기 전 이용분, false 면 정확히 전달 사용분만 (앞날 회차를 하나씩 셀 때 겹치지 않게) */
+/* 홈 한 번 그릴 때 카드마다 여러 번 불린다(결제 칸·FRIDAY·쓸 수 있는 돈·현금흐름). 매번 전체 기록을 훑어서
+   기록이 많으면 화면이 끊겼다 — 같은 저장 상태에서는 한 번만 계산한다(저장하면 캐시가 비워진다).
+   결제 처리처럼 돈을 움직이는 곳은 cardBillRaw 로 항상 새로 계산한다. */
 function cardBill(card,P,first){
+  return _mcGet(`cb|${card.id}|${P}|${first?1:0}|${todayStr()}`,()=>cardBillRaw(card,P,first));
+}
+function cardBillRaw(card,P,first){
   const last=prevYM(P), byM={}; let gross=0, lump=0, inst=0, fixed=0;
   S.tx.forEach(t=>{
     if(t.type!=='expense'||t.payKind!=='card'||t.payId!==card.id)return;
@@ -1745,7 +1764,12 @@ function nextIncomeDate(){
   }
   return monthEnd();
 }
+/* 홈에서 여러 곳(대표 숫자·FRIDAY·카드)이 같은 값을 쓴다 — 잔액·고정비가 그대로면 한 번만 계산 */
 function safeSpend(){
+  const k='ss|'+todayStr()+'|'+S.accounts.map(a=>a.id+':'+a.balance+':'+a.type).join(',')+'|'+JSON.stringify(S.fixed||[]).length+'|'+((S.settings||{}).buffer||0);
+  return _mcGet(k,safeSpendRaw);
+}
+function safeSpendRaw(){
   const today=todayStr(), hz=nextIncomeDate();
   const days=Math.max(1,dayGap(today,hz.date));
   const checking=S.accounts.filter(a=>a.type==='checking');
@@ -3785,7 +3809,7 @@ const parseTiers=s=>String(s||'').split(',').map(x=>Math.round(+x.replace(/[^0-9
 function settleCard(id){
   const c=cardById(id);
   // 가장 최근 결제일의 청구분만 — 이번 달 사용분(할부 이번 회차 포함)은 다음 결제일 몫이다
-  const P=settleYM(c), bill=cardBill(c,P,true);
+  const P=settleYM(c), bill=cardBillRaw(c,P,true);
   const pend=bill.gross, disc=bill.disc, net=bill.net;
   if(pend<=0)return toast(`${mdLabel(domDate(c.payDay||1,P))} 결제일에 낼 금액이 없어요 — 이번 달 사용분은 다음 결제일에 빠져요`);
   const a=accById(c.accountId);
