@@ -13,6 +13,8 @@ const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile
   timezoneId: 'Asia/Seoul', serviceWorkers: 'block' });
 await ctx.route('**/*', (r) => (r.request().url().includes('127.0.0.1') ? r.continue() : r.abort()));
 const p = await ctx.newPage();
+// 월초 며칠/쌓인 기록을 비교하는 검사가 있어 달 중순으로 고정한다 (1~2일에 돌리면 이번 달에 12일치를 못 넣는다)
+await p.clock.install({ time: new Date('2026-12-18T10:00:00+09:00') });
 const errs = [];
 p.on('pageerror', (e) => errs.push('PAGEERROR: ' + e.message));
 p.on('console', (m) => { const t = m.text(); if (m.type() === 'error' && !/net::|ERR_|Failed to load/.test(t)) errs.push(t); });
